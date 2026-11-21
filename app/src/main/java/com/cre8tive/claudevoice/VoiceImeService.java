@@ -61,6 +61,7 @@ public class VoiceImeService extends InputMethodService implements RecognitionLi
     private TextView status;
     private ImageButton mic;
     private Button mode;
+    private final Pulse pulse = new Pulse();
 
     private final Runnable listenTask = () -> { if (state == State.LISTENING) listen(); };
     private final Runnable stopTimeout = () -> { if (state == State.STOPPING) finishDictation(); };
@@ -133,6 +134,7 @@ public class VoiceImeService extends InputMethodService implements RecognitionLi
 
     @Override public void onDestroy() {
         main.removeCallbacksAndMessages(null);
+        pulse.stop();
         if (recognizer != null) recognizer.destroy();
         worker.shutdownNow();
         super.onDestroy();
@@ -428,8 +430,7 @@ public class VoiceImeService extends InputMethodService implements RecognitionLi
         if (mic == null) return;
         int color = state == State.LISTENING ? COLOR_LISTENING : state == State.IDLE ? COLOR_IDLE : COLOR_BUSY;
         mic.getBackground().mutate().setTint(color);
-        mic.setScaleX(1f);
-        mic.setScaleY(1f);
+        pulse.set(mic, state == State.LISTENING ? Pulse.LISTENING : state == State.IDLE ? Pulse.NONE : Pulse.WORKING);
     }
 
     private void refreshMode() {
@@ -451,12 +452,7 @@ public class VoiceImeService extends InputMethodService implements RecognitionLi
 
     private void setStatus(String s) { if (status != null) status.setText(s); }
 
-    @Override public void onRmsChanged(float rms) {
-        if (state != State.LISTENING || mic == null) return;
-        float scale = 1f + Math.max(0f, Math.min(rms, 10f)) / 40f;   // gentle pulse with your voice
-        mic.setScaleX(scale);
-        mic.setScaleY(scale);
-    }
+    @Override public void onRmsChanged(float rms) {}
     @Override public void onReadyForSpeech(Bundle b) {}
     @Override public void onBeginningOfSpeech() {}
     @Override public void onBufferReceived(byte[] buffer) {}

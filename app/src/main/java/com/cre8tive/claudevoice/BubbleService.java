@@ -46,6 +46,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
     private WindowManager wm;
     private ImageView bubble;
     private WindowManager.LayoutParams lp;
+    private final Pulse pulse = new Pulse();
 
     private State state = State.IDLE;
     private AccessibilityNodeInfo target;
@@ -77,6 +78,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
 
     @Override public void onDestroy() {
         main.removeCallbacksAndMessages(null);
+        pulse.stop();
         if (speech != null) speech.destroy();
         if (bubble != null && bubble.isAttachedToWindow()) wm.removeView(bubble);
         worker.shutdownNow();
@@ -185,11 +187,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
 
     @Override public void onHeard(String soFar) {}
 
-    @Override public void onLevel(float rms) {
-        float scale = 1f + Math.max(0f, Math.min(rms, 10f)) / 30f;
-        bubble.setScaleX(scale);
-        bubble.setScaleY(scale);
-    }
+    @Override public void onLevel(float rms) {}
 
     @Override public void onFailed(String message) {
         state = State.IDLE;
@@ -228,8 +226,9 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
     /** Puts text into the box at the cursor (or over the selection). Falls back to paste, then clipboard. */
     private void insert(AccessibilityNodeInfo node, String text, boolean spaceIfNeeded) {
         if (node == null || !node.refresh()) { copy(text); toast("The text box closed, so the text was copied. Paste it where you want it."); return; }
-        TextMerge m = TextMerge.apply(currentText(node), node.getTextSelectionStart(), node.getTextSelectionEnd(),
-                text, spaceIfNeeded);
+        String cur = currentText(node);
+        int s = cur.isEmpty() ? -1 : node.getTextSelectionStart(), e = cur.isEmpty() ? -1 : node.getTextSelectionEnd();
+        TextMerge m = TextMerge.apply(cur, s, e, text, spaceIfNeeded);
         Bundle set = new Bundle();
         set.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, m.text);
         if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, set)) {
@@ -249,9 +248,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
     private boolean useAi() { return prefs.aiOn() && !prefs.apiKey().isEmpty() && !password; }
 
     private static String currentText(AccessibilityNodeInfo n) {
-        if (n.isShowingHintText()) return "";
-        CharSequence t = n.getText();
-        return t == null ? "" : t.toString();
+        return TextMerge.realText(n.getText(), n.getHintText(), n.isShowingHintText());
     }
 
     private void refreshBubble() {
@@ -259,8 +256,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
         int color = state == State.LISTENING ? COLOR_LISTENING : state == State.IDLE ? COLOR_IDLE : COLOR_BUSY;
         bubble.getBackground().mutate().setTint(color);
         bubble.setAlpha(state == State.IDLE ? 0.85f : 1f);
-        bubble.setScaleX(1f);
-        bubble.setScaleY(1f);
+        pulse.set(bubble, state == State.LISTENING ? Pulse.LISTENING : state == State.PROCESSING ? Pulse.WORKING : Pulse.NONE);
         if (state == State.IDLE) updateVisibility();
         else bubble.setVisibility(View.VISIBLE);
     }

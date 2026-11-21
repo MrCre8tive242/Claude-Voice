@@ -44,4 +44,17 @@ public class TextMergeTest {
     @Test public void nullTextIsTreatedAsEmpty() {
         assertEquals("Hi", TextMerge.apply(null, 0, 0, "Hi", true).text);
     }
+
+    @Test public void placeholderTextCountsAsEmpty() {
+        assertEquals("", TextMerge.realText("Message", "Message", false));
+        assertEquals("", TextMerge.realText("Type a message", null, true));
+        assertEquals("", TextMerge.realText(null, "Message", false));
+        assertEquals("Message me later", TextMerge.realText("Message me later", "Message", false));
+        assertEquals("Hello", TextMerge.realText("Hello", null, false));
+    }
+
+    @Test public void dictatingIntoWhatsAppPlaceholderGivesJustTheText() {
+        String cur = TextMerge.realText("Message", "Message", false);
+        assertEquals("Hey, check those two emails.", TextMerge.apply(cur, -1, -1, "Hey, check those two emails.", true).text);
+    }
 }

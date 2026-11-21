@@ -8,6 +8,17 @@ final class TextMerge {
     private TextMerge(String text, int cursor) { this.text = text; this.cursor = cursor; }
 
     /**
+     * The real text of a box. Some apps (WhatsApp, for one) report their grey placeholder,
+     * like "Message", as the box's text, so treat text equal to the hint as empty.
+     */
+    static String realText(CharSequence text, CharSequence hint, boolean showingHint) {
+        if (showingHint || text == null) return "";
+        String t = text.toString();
+        if (hint != null && t.trim().equals(hint.toString().trim())) return "";
+        return t;
+    }
+
+    /**
      * @param current  the box's current text ("" if it only shows a hint)
      * @param selStart selection start, or -1 if unknown (then we append at the end)
      * @param selEnd   selection end
