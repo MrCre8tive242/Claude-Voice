@@ -11,6 +11,13 @@ Tap the mic in any app and talk. Claude cleans up what you said and types it in.
 - **Edit mode**: select some text, tap the mic, and say what to change ("make this more polite", "translate to Spanish").
 - **AI button**: turns cleanup off so the raw words are typed.
 - **Your style and spelling list**: you set these in the app.
+- **Live typing**: Claude's text appears in the field as it is written, instead of after a wait.
+- **Undo**: after a cleanup, tap the status line to get your exact words back.
+- **Continues your sentence**: Claude sees the last few lines before the cursor, so new text fits what is already there.
+- Hold ⌫ to keep deleting. There are quick keys for , . ? ! @.
+- Optional: start listening as soon as the keyboard opens.
+- Password fields are typed as spoken and never sent to Claude.
+- If you switch apps while Claude is working, the text is copied to the clipboard instead of typed into the wrong place.
 - If Claude fails or is offline, the raw text is typed instead, so nothing you say is lost.
 
 ## Install
@@ -25,10 +32,11 @@ Haiku 5.5 is the default. It costs $0.10 per million input tokens and $0.50 per 
 ## Build
 ```
 export ANDROID_HOME=/path/to/android-sdk
-./gradlew assembleDebug   # → app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest   # runs the Claude client against a local fake API
+./gradlew assembleDebug       # → app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ## Notes
 - Your API key is stored privately on the phone and sent only to `api.anthropic.com`.
 - Some phones play a short beep each time listening restarts after a pause.
-- Ideas for later: on-device Whisper (for offline use and better accuracy), and an "undo cleanup" button.
+- Ideas for later: on-device Whisper (for offline use, better accuracy, and no restart beeps).

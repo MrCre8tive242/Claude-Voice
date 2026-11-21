@@ -36,6 +36,9 @@
     <EditText android:id="@+id/dictionary" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:inputType="textMultiLine" android:hint="e.g. Baha Mar, Cre8tive Minds, Hervin" />
 
+    <CheckBox android:id="@+id/autoStart" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="10dp" android:text="Start listening as soon as the keyboard opens" />
+
     <Button android:id="@+id/btnSave" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="12dp" android:text="Save" />
     <Button android:id="@+id/btnTest" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Test API key" />
@@ -48,6 +51,6 @@
 
     <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp"
         android:textSize="13sp"
-        android:text="Tips: tap the mic, talk as long as you like, tap again to finish. Select some text first, then speak an instruction (like “make this more polite”) to rewrite it. The AI button turns cleanup off (raw text). Your key stays on this phone and is only sent to Anthropic." />
+        android:text="Tips: tap the mic, talk as long as you like, tap again to finish. Select some text first, then speak an instruction (like “make this more polite”) to rewrite it. The AI button turns cleanup off (raw text). After a cleanup, tap the status line to undo it and get your exact words back. Your key stays on this phone and is only sent to Anthropic." />
 </LinearLayout>
 </ScrollView>

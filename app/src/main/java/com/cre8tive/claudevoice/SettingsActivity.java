@@ -10,6 +10,7 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.RadioGroup;
 import android.widget.TextView;
@@ -20,6 +21,7 @@ public class SettingsActivity extends Activity {
     private EditText apiKey, style, dictionary;
     private RadioGroup modelGroup;
     private Button btnPermission;
+    private CheckBox autoStart;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -31,6 +33,8 @@ public class SettingsActivity extends Activity {
         dictionary = findViewById(R.id.dictionary);
         modelGroup = findViewById(R.id.modelGroup);
         btnPermission = findViewById(R.id.btnPermission);
+        autoStart = findViewById(R.id.autoStart);
+        autoStart.setChecked(prefs.autoStart());
         TextView testResult = findViewById(R.id.testResult);
 
         apiKey.setText(prefs.apiKey());
@@ -73,6 +77,7 @@ public class SettingsActivity extends Activity {
 
     private void save() {
         String model = modelGroup.getCheckedRadioButtonId() == R.id.modelSonnet ? Prefs.SONNET : Prefs.HAIKU;
-        prefs.save(apiKey.getText().toString(), model, style.getText().toString(), dictionary.getText().toString());
+        prefs.save(apiKey.getText().toString(), model, style.getText().toString(), dictionary.getText().toString(),
+                autoStart.isChecked());
     }
 }

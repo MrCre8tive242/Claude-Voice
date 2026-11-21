@@ -23,6 +23,15 @@
         <Button android:id="@+id/btnEnter" style="@style/Key" android:text="⏎" />
     </LinearLayout>
 
+    <LinearLayout android:id="@+id/punctRow" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="8dp">
+        <Button style="@style/Key" android:layout_height="42dp" android:text="," />
+        <Button style="@style/Key" android:layout_height="42dp" android:text="." />
+        <Button style="@style/Key" android:layout_height="42dp" android:text="\?" />
+        <Button style="@style/Key" android:layout_height="42dp" android:text="!" />
+        <Button style="@style/Key" android:layout_height="42dp" android:text="\@" />
+    </LinearLayout>
+
     <Button android:id="@+id/btnSpace" android:layout_width="match_parent" android:layout_height="44dp"
         android:layout_marginTop="8dp" android:background="@drawable/key_bg"
         android:textColor="#EDEDED" android:text="space" android:textAllCaps="false" />
