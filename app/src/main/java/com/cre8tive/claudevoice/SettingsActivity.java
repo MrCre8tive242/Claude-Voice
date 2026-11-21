@@ -1,0 +1,78 @@
+package com.cre8tive.claudevoice;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.RadioGroup;
+import android.widget.TextView;
+import android.widget.Toast;
+
+public class SettingsActivity extends Activity {
+    private Prefs prefs;
+    private EditText apiKey, style, dictionary;
+    private RadioGroup modelGroup;
+    private Button btnPermission;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        setContentView(R.layout.activity_settings);
+        prefs = new Prefs(this);
+
+        apiKey = findViewById(R.id.apiKey);
+        style = findViewById(R.id.style);
+        dictionary = findViewById(R.id.dictionary);
+        modelGroup = findViewById(R.id.modelGroup);
+        btnPermission = findViewById(R.id.btnPermission);
+        TextView testResult = findViewById(R.id.testResult);
+
+        apiKey.setText(prefs.apiKey());
+        style.setText(prefs.style());
+        dictionary.setText(prefs.dictionary());
+        modelGroup.check(Prefs.SONNET.equals(prefs.model()) ? R.id.modelSonnet : R.id.modelHaiku);
+
+        btnPermission.setOnClickListener(v -> requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1));
+        findViewById(R.id.btnEnable).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
+        findViewById(R.id.btnPick).setOnClickListener(v ->
+                ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker());
+        findViewById(R.id.btnSave).setOnClickListener(v -> { save(); Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show(); });
+        findViewById(R.id.btnTest).setOnClickListener(v -> {
+            save();
+            testResult.setText("Testing…");
+            Handler h = new Handler(Looper.getMainLooper());
+            new Thread(() -> {
+                String msg;
+                try { new ClaudeClient(prefs).test(); msg = "✓ Key works with " + prefs.model(); }
+                catch (Exception e) { msg = "✗ " + e.getMessage(); }
+                final String m = msg;
+                h.post(() -> testResult.setText(m));
+            }).start();
+        });
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        boolean granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        btnPermission.setText(granted ? "Microphone allowed ✓" : "Allow microphone");
+        btnPermission.setEnabled(!granted);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        onResume();
+    }
+
+    @Override protected void onPause() { save(); super.onPause(); }
+
+    private void save() {
+        String model = modelGroup.getCheckedRadioButtonId() == R.id.modelSonnet ? Prefs.SONNET : Prefs.HAIKU;
+        prefs.save(apiKey.getText().toString(), model, style.getText().toString(), dictionary.getText().toString());
+    }
+}

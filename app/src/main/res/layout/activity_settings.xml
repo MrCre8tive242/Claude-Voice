@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:fitsSystemWindows="true">
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:padding="20dp">
+
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="Claude Voice" android:textSize="26sp" android:textStyle="bold" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_marginBottom="16dp"
+        android:text="Talk in any app. Claude cleans it up and types it for you." />
+
+    <TextView style="@style/Label" android:text="1. Setup" />
+    <Button android:id="@+id/btnPermission" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Allow microphone" />
+    <Button android:id="@+id/btnEnable" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Turn on Claude Voice Keyboard" />
+    <Button android:id="@+id/btnPick" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Switch to Claude Voice Keyboard" />
+
+    <TextView style="@style/Label" android:text="2. Claude API key" />
+    <EditText android:id="@+id/apiKey" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:hint="sk-ant-..." android:inputType="textPassword" android:singleLine="true" />
+
+    <TextView style="@style/Label" android:text="Model" />
+    <RadioGroup android:id="@+id/modelGroup" android:layout_width="match_parent" android:layout_height="wrap_content">
+        <RadioButton android:id="@+id/modelHaiku" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="Haiku 5.5 — fastest, cheapest (recommended)" />
+        <RadioButton android:id="@+id/modelSonnet" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="Sonnet 5.5 — smarter rewrites, a bit slower" />
+    </RadioGroup>
+
+    <TextView style="@style/Label" android:text="3. Your style (optional)" />
+    <EditText android:id="@+id/style" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:minLines="3" android:gravity="top" android:inputType="textMultiLine|textCapSentences"
+        android:hint="e.g. Casual and short in chats, professional in email. Use Bahamian spelling." />
+
+    <TextView style="@style/Label" android:text="Words to always spell right (optional)" />
+    <EditText android:id="@+id/dictionary" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:inputType="textMultiLine" android:hint="e.g. Baha Mar, Cre8tive Minds, Hervin" />
+
+    <Button android:id="@+id/btnSave" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="12dp" android:text="Save" />
+    <Button android:id="@+id/btnTest" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Test API key" />
+    <TextView android:id="@+id/testResult" android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="6dp" />
+
+    <TextView style="@style/Label" android:text="4. Try it here" />
+    <EditText android:layout_width="match_parent" android:layout_height="wrap_content" android:minLines="4"
+        android:gravity="top" android:inputType="textMultiLine|textCapSentences"
+        android:hint="Tap here, switch to Claude Voice Keyboard, and talk" />
+
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp"
+        android:textSize="13sp"
+        android:text="Tips: tap the mic, talk as long as you like, tap again to finish. Select some text first, then speak an instruction (like “make this more polite”) to rewrite it. The AI button turns cleanup off (raw text). Your key stays on this phone and is only sent to Anthropic." />
+</LinearLayout>
+</ScrollView>

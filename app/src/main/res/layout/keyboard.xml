@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:background="#1C1C1E" android:padding="10dp">
+
+    <TextView android:id="@+id/status" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:minHeight="44dp" android:maxLines="3"
+        android:ellipsize="start" android:gravity="center" android:textColor="#EDEDED"
+        android:textSize="15sp" android:text="Tap the mic and talk" />
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="6dp">
+
+        <Button android:id="@+id/btnSwitch" style="@style/Key" android:text="🌐" />
+        <Button android:id="@+id/btnMode" style="@style/Key" android:text="AI" />
+
+        <ImageButton android:id="@+id/btnMic" android:layout_width="76dp" android:layout_height="76dp"
+            android:layout_marginHorizontal="12dp" android:background="@drawable/mic_bg"
+            android:src="@drawable/ic_mic" android:scaleType="fitCenter" android:padding="4dp"
+            android:contentDescription="Dictate" />
+
+        <Button android:id="@+id/btnDelete" style="@style/Key" android:text="⌫" />
+        <Button android:id="@+id/btnEnter" style="@style/Key" android:text="⏎" />
+    </LinearLayout>
+
+    <Button android:id="@+id/btnSpace" android:layout_width="match_parent" android:layout_height="44dp"
+        android:layout_marginTop="8dp" android:background="@drawable/key_bg"
+        android:textColor="#EDEDED" android:text="space" android:textAllCaps="false" />
+</LinearLayout>
