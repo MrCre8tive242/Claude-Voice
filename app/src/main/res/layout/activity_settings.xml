@@ -12,8 +12,14 @@
 
     <TextView style="@style/Label" android:text="1. Setup" />
     <Button android:id="@+id/btnPermission" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Allow microphone" />
-    <Button android:id="@+id/btnEnable" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Turn on Claude Voice Keyboard" />
-    <Button android:id="@+id/btnPick" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Switch to Claude Voice Keyboard" />
+    <Button android:id="@+id/btnEnable" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Turn on Claude Voice Keyboard (backup)" />
+    <Button android:id="@+id/btnPick" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Switch to Claude Voice Keyboard (backup)" />
+
+    <TextView style="@style/Label" android:text="Floating bubble (recommended)" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="13sp"
+        android:text="A mic bubble that shows up in any text box, so you keep your normal keyboard. If Android says the setting is restricted, tap “App info”, then ⋮ (top right) → “Allow restricted settings”, then try again." />
+    <Button android:id="@+id/btnBubble" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Turn on floating bubble" />
+    <Button android:id="@+id/btnAppInfo" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="App info (allow restricted settings)" />
 
     <TextView style="@style/Label" android:text="2. Claude API key" />
     <EditText android:id="@+id/apiKey" android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -47,10 +53,10 @@
     <TextView style="@style/Label" android:text="4. Try it here" />
     <EditText android:layout_width="match_parent" android:layout_height="wrap_content" android:minLines="4"
         android:gravity="top" android:inputType="textMultiLine|textCapSentences"
-        android:hint="Tap here, switch to Claude Voice Keyboard, and talk" />
+        android:hint="Tap here, then hold the floating mic and talk" />
 
     <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp"
         android:textSize="13sp"
-        android:text="Tips: tap the mic, talk as long as you like, tap again to finish. Select some text first, then speak an instruction (like “make this more polite”) to rewrite it. The AI button turns cleanup off (raw text). After a cleanup, tap the status line to undo it and get your exact words back. Your key stays on this phone and is only sent to Anthropic." />
+        android:text="Bubble: hold it and talk, let go to finish (or tap to start, tap to stop). Drag it to move it. Tips: tap the mic, talk as long as you like, tap again to finish. Select some text first, then speak an instruction (like “make this more polite”) to rewrite it. The AI button turns cleanup off (raw text). After a cleanup, tap the status line to undo it and get your exact words back. Your key stays on this phone and is only sent to Anthropic." />
 </LinearLayout>
 </ScrollView>

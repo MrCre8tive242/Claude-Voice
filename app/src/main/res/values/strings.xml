@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">Claude Voice</string>
     <string name="ime_name">Claude Voice Keyboard</string>
+    <string name="bubble_name">Claude Voice bubble</string>
+    <string name="bubble_summary">Floating mic in any text box</string>
+    <string name="bubble_description">Shows a floating mic button whenever you are typing in a text box. Hold it and talk, let go, and Claude types the cleaned-up text into the box. To do this it needs to see which text box is selected and its text, and to type into it. Nothing is read or sent anywhere unless you use the mic; then only that text box\'s text near the cursor and what you said are sent to Anthropic for cleanup.</string>
 </resources>

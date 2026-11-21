@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -44,6 +45,9 @@ public class SettingsActivity extends Activity {
 
         btnPermission.setOnClickListener(v -> requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1));
         findViewById(R.id.btnEnable).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
+        findViewById(R.id.btnBubble).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        findViewById(R.id.btnAppInfo).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + getPackageName()))));
         findViewById(R.id.btnPick).setOnClickListener(v ->
                 ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker());
         findViewById(R.id.btnSave).setOnClickListener(v -> { save(); Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show(); });
@@ -66,6 +70,9 @@ public class SettingsActivity extends Activity {
         boolean granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         btnPermission.setText(granted ? "Microphone allowed ✓" : "Allow microphone");
         btnPermission.setEnabled(!granted);
+        String enabled = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        boolean bubbleOn = enabled != null && enabled.contains(getPackageName() + "/");
+        ((Button) findViewById(R.id.btnBubble)).setText(bubbleOn ? "Floating bubble is on ✓" : "Turn on floating bubble");
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] perms, int[] results) {

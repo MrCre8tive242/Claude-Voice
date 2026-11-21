@@ -19,6 +19,10 @@ final class Prefs implements ClaudeClient.Settings {
     boolean aiOn() { return sp.getBoolean("aiOn", true); }
     boolean autoStart() { return sp.getBoolean("autoStart", false); }
 
+    int bubbleX(int def) { return sp.getInt("bubbleX", def); }
+    int bubbleY(int def) { return sp.getInt("bubbleY", def); }
+    void setBubblePosition(int x, int y) { sp.edit().putInt("bubbleX", x).putInt("bubbleY", y).apply(); }
+
     void setAiOn(boolean on) { sp.edit().putBoolean("aiOn", on).apply(); }
 
     void save(String key, String model, String style, String dictionary, boolean autoStart) {
