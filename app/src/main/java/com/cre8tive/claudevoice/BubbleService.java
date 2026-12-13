@@ -50,7 +50,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
 
     private Prefs prefs;
     private ClaudeClient claude;
-    private SpeechLoop speech;
+    private SpeechEngine speech;
     private WindowManager wm;
     private ImageView bubble;
     private WindowManager.LayoutParams lp;
@@ -102,7 +102,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
     @Override protected void onServiceConnected() {
         prefs = new Prefs(this);
         claude = new ClaudeClient(prefs);
-        speech = new SpeechLoop(this, this);
+        speech = new SpeechRouter(this, this);
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         createBubble();
     }
@@ -242,12 +242,12 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
                     clampBubble();
                     prefs.setBubblePosition(lp.x, lp.y);
                 } else if (holding) {
-                    if (startedThisTouch && state == State.LISTENING) { buzz(); speech.stop(); }   // let go = done
+                    if (startedThisTouch && state == State.LISTENING) { buzz(); stopListening(); }   // let go = done
                 } else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
                     // quick tap: toggle, or skip Claude while it is working
                     bubble.performClick();
                     if (state == State.IDLE) startDictation();
-                    else if (state == State.LISTENING) { buzz(); speech.stop(); }
+                    else if (state == State.LISTENING) { buzz(); stopListening(); }
                     else if (state == State.PROCESSING) {
                         buzz();
                         abandon(pendSelection.isEmpty() ? "Skipped Claude, typed your words as spoken" : "Cancelled, your text was left unchanged");
@@ -364,6 +364,11 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
         showChip("Listening…", 0, true, null, null, false);
         if (useAi()) worker.execute(claude::warmUp);
         return true;
+    }
+
+    private void stopListening() {
+        speech.stop();
+        showChip("Finishing…", 0, false, null, null, false);
     }
 
     @Override public void onHeard(String soFar) {

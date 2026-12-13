@@ -3,12 +3,20 @@ plugins { id "com.android.application" }
 android {
     namespace "com.cre8tive.claudevoice"
     compileSdk 35
+    ndkVersion "27.2.12479018"
     defaultConfig {
         applicationId "com.cre8tive.claudevoice"
         minSdk 26
         targetSdk 35
-        versionCode 7
-        versionName "1.5.1"
+        versionCode 8
+        versionName "1.6"
+        // Whisper is built for 64-bit ARM phones only, to keep the APK small.
+        ndk { abiFilters "arm64-v8a" }
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_STL=c++_static"
+            }
+        }
     }
     def cvKeystore = System.getenv("CV_KEYSTORE_FILE")
     def cvSigned = cvKeystore && System.getenv("CV_KEYSTORE_PASSWORD") &&
@@ -28,6 +36,12 @@ android {
             debuggable false
             minifyEnabled false
             if (cvSigned) signingConfig signingConfigs.release
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path "src/main/cpp/CMakeLists.txt"
+            version "3.22.1"
         }
     }
     compileOptions {

@@ -41,7 +41,7 @@ public class VoiceImeService extends InputMethodService {
 
     private Prefs prefs;
     private ClaudeClient claude;
-    private SpeechLoop speech;
+    private SpeechEngine speech;
     private boolean destroyed, userStopped;
     private String dictationField = "";
     /** Bumped whenever the target field may have changed. */
@@ -75,7 +75,7 @@ public class VoiceImeService extends InputMethodService {
         super.onCreate();
         prefs = new Prefs(this);
         claude = new ClaudeClient(prefs);
-        speech = new SpeechLoop(this, speechCb);
+        speech = new SpeechRouter(this, speechCb);
     }
 
     @Override public View onCreateInputView() {

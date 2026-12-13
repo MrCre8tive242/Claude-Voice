@@ -3,6 +3,7 @@ package com.cre8tive.claudevoice;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -16,6 +17,7 @@ final class Prefs implements ClaudeClient.Settings {
     private final SharedPreferences learnSp;
 
     Prefs(Context c) {
+        appCtx = c.getApplicationContext();
         sp = c.getSharedPreferences("settings", Context.MODE_PRIVATE);
         learnSp = c.getSharedPreferences("learning", Context.MODE_PRIVATE);
     }
@@ -71,6 +73,30 @@ final class Prefs implements ClaudeClient.Settings {
     public String language() { return sp.getString("language", "").trim(); }
     void setSendContext(boolean on) { sp.edit().putBoolean("sendContext", on).apply(); }
     void setLanguage(String tag) { sp.edit().putString("language", tag == null ? "" : tag.trim()).apply(); }
+
+    // ---- speech engine ----
+
+    /** What the user picked: "whisper", "google", or "" for automatic. */
+    String speechEnginePref() { return sp.getString("speechEngine", ""); }
+    void setSpeechEngine(String engine) { sp.edit().putString("speechEngine", engine == null ? "" : engine).apply(); }
+    String whisperModelId() { return sp.getString("whisperModel", WhisperModels.DEFAULT_ID); }
+    void setWhisperModelId(String id) { sp.edit().putString("whisperModel", id).apply(); }
+
+    private final Context appCtx;
+
+    WhisperModelStore modelStore() { return new WhisperModelStore(new File(appCtx.getFilesDir(), "whisper")); }
+
+    /** The model file Whisper would use now, or null if none is downloaded. */
+    File whisperModelFile() {
+        WhisperModelStore st = modelStore();
+        WhisperModels.Spec s = st.resolve(whisperModelId());
+        return s == null ? null : st.file(s);
+    }
+
+    /** "whisper" or "google": the engine for the next dictation. */
+    String speechEngine() {
+        return WhisperSupport.chooseEngine(speechEnginePref(), whisperModelFile() != null, SpeechRouter.whisperBroken());
+    }
 
     int bubbleX(int def) { return sp.getInt("bubbleX", def); }
     int bubbleY(int def) { return sp.getInt("bubbleY", def); }
