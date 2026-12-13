@@ -95,12 +95,18 @@ final class SpeechLoop implements RecognitionListener {
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L);
-        String lang = new Prefs(ctx).language();
+        Prefs prefs = new Prefs(ctx);
+        String lang = prefs.language();
         if (!lang.isEmpty()) i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
         segmentedRound = false;
         segmentsThisRound = 0;
         if (Build.VERSION.SDK_INT >= 33) {
             i.putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY);
+            try {
+                // Hint the recognizer with the user's dictionary and learned words (only some recognizers use this).
+                ArrayList<String> words = prefs.biasingWords();
+                if (!words.isEmpty()) i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, words);
+            } catch (Throwable ignored) {}
             if (!segmentedBroken) {
                 // One continuous session: no restarts, so no restart beeps.
                 i.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, true);

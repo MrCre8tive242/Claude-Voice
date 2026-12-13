@@ -30,6 +30,15 @@ A floating mic bubble appears in any text box. Hold it, talk, and let go. Claude
 - If you switch apps while Claude is working, the text is copied to the clipboard instead of typed into the wrong place.
 - If Claude fails or is offline, the raw text is typed instead, so nothing you say is lost.
 
+## Learning
+Claude Voice can learn how you talk and write. It is on by default and can be switched off in **What I've learned** (button in the app).
+- **Word fixes**: after the app types text, it watches that box for about a minute. When you fix a word ("Nasaw" to "Nassau"), it remembers the pair. Once you have made the same fix twice, it is "learned": the right word is added to the spelling list sent to Claude, along with a short "heard -> meant" list, and it is also offered to the speech recognizer as a hint.
+- **How you write**: the final version of each message you dictated (up to 400 characters, the last 30 overall and 10 per app) is saved. Up to 5 of them (same app first) are sent to Claude with each request so it matches your tone, slang and spelling, without copying them.
+- **Never in** password, number or phone fields, and never for text you edit with a spoken instruction.
+- **Where it is stored**: only on the phone, in the app's private storage. Nothing is uploaded except what is sent with a request: the learned words, the "heard -> meant" list and up to 5 recent examples (the example text, not the app name, unless "Send context to Claude" is on).
+- **See or delete it**: open **What I've learned** to see every fix and example, delete single items, or tap **Forget everything**. Switching Learning off stops learning and stops sending any of it.
+- **Hearing hints**: on Android 13 and newer, your spelling list and learned words are passed to the speech recognizer as biasing hints. Only some recognizers honour them.
+
 ## Install
 1. Get the APK (from the chat, or from GitHub → Actions → "Claude Voice APK" → artifact). It is `app-release.apk` when signing is set up, otherwise `app-debug.apk`.
 2. Open it on your phone and allow "install unknown apps" when asked.
@@ -41,6 +50,7 @@ A floating mic bubble appears in any text box. Hold it, talk, and let go. Claude
 - Your spoken words are turned into text on the phone, then sent to Claude (Anthropic) using your own API key.
 - With **Send context to Claude** on (the default), Claude also gets the app's name and up to 300 characters before the cursor, so the text fits what you are writing. Turn it off in the app to send only your words.
 - Password, number and phone fields are never sent to Claude.
+- With **Learning** on (the default), Claude also gets your learned words, learned "heard -> meant" fixes and up to 5 of your recent messages as examples of how you write. Turn Learning off, or delete items, in **What I've learned**.
 - Your API key stays on the phone and is only sent to `api.anthropic.com`.
 
 ## Cost

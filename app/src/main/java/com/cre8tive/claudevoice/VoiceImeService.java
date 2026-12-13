@@ -53,6 +53,12 @@ public class VoiceImeService extends InputMethodService {
     // Undo: the text we last typed, and what to put back instead.
     private String undoInserted, undoOriginal;
 
+    // learning: the text we typed is watched for a while, to learn from the user's fixes
+    private static final long SETTLE_MS = 2000, WATCH_MS = 60000;
+    private DictationWatch watch;
+    private final Runnable watchSettle = () -> { if (!destroyed) onWatchSettled(); };
+    private final Runnable watchEnd = () -> { if (!destroyed) endWatch(); };
+
     private TextView status;
     private ImageButton mic;
     private Button mode;
@@ -112,11 +118,13 @@ public class VoiceImeService extends InputMethodService {
     }
 
     @Override public void onStartInput(EditorInfo attribute, boolean restarting) {
+        if (!restarting) endWatch();   // a different field: wrap up the old one first
         super.onStartInput(attribute, restarting);
         if (!restarting) inputGeneration++;
     }
 
     @Override public void onFinishInput() {
+        endWatch();
         super.onFinishInput();
         inputGeneration++;
     }
@@ -138,8 +146,20 @@ public class VoiceImeService extends InputMethodService {
         if (state == State.LISTENING) stopDictation();
     }
 
+    @Override public void onUpdateSelection(int oldSelStart, int oldSelEnd, int newSelStart, int newSelEnd,
+                                            int candidatesStart, int candidatesEnd) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd);
+        if (watch == null || destroyed || state == State.PROCESSING) return;
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null || !watch.fieldId.equals(fieldKey())) return;
+        watch.note(fullText(ic));
+        main.removeCallbacks(watchSettle);
+        main.postDelayed(watchSettle, SETTLE_MS);
+    }
+
     @Override public void onDestroy() {
         destroyed = true;
+        watch = null;
         main.removeCallbacksAndMessages(null);
         pulse.stop();
         speech.destroy();
@@ -176,6 +196,7 @@ public class VoiceImeService extends InputMethodService {
             return;
         }
         clearUndo();
+        endWatch();
         InputConnection ic = getCurrentInputConnection();
         CharSequence sel = ic == null ? null : ic.getSelectedText(0);
         selectionAtStart = sel == null ? "" : sel.toString();
@@ -292,6 +313,7 @@ public class VoiceImeService extends InputMethodService {
         ic.finishComposingText();
 
         if (result == null) { setStatus(error + " — typed your words as spoken"); return; }
+        if (!editMode) startWatch(ic, field, text.substring(prefix.length()));
         String original = editMode ? selection : prefix + raw;
         if (!text.equals(original)) {
             undoInserted = text;
@@ -305,6 +327,9 @@ public class VoiceImeService extends InputMethodService {
     /** Swaps the last result back to what was there (or what was said). */
     private void undo() {
         if (state != State.IDLE || undoInserted == null) return;
+        watch = null;   // the user took our text back out: nothing to learn from it
+        main.removeCallbacks(watchSettle);
+        main.removeCallbacks(watchEnd);
         InputConnection ic = getCurrentInputConnection();
         CharSequence before = ic == null ? null : ic.getTextBeforeCursor(undoInserted.length(), 0);
         if (before != null && undoInserted.contentEquals(before)) {
@@ -320,6 +345,56 @@ public class VoiceImeService extends InputMethodService {
     }
 
     private void clearUndo() { undoInserted = null; undoOriginal = null; }
+
+    // ---- learning from the user's fixes ----
+
+    /** The whole text of the field (as far as the editor will tell us). */
+    private static String fullText(InputConnection ic) {
+        try {
+            android.view.inputmethod.ExtractedText et = ic.getExtractedText(new android.view.inputmethod.ExtractedTextRequest(), 0);
+            if (et != null && et.text != null) return et.text.toString();
+        } catch (RuntimeException ignored) {}
+        CharSequence b = ic.getTextBeforeCursor(4000, 0), a = ic.getTextAfterCursor(4000, 0);
+        return (b == null ? "" : b.toString()) + (a == null ? "" : a.toString());
+    }
+
+    /** Starts watching the text we just typed (never in password, number or phone fields). */
+    private void startWatch(InputConnection ic, String field, String inserted) {
+        endWatch();
+        if (!prefs.learning() || isSensitiveField() || ic == null || inserted.trim().isEmpty()) return;
+        CharSequence b = ic.getTextBeforeCursor(4000, 0);
+        String full = fullText(ic);
+        int start = b == null ? -1 : b.length() - inserted.length();
+        if (start < 0 || !full.startsWith(inserted, start)) {   // cursor-based guess missed: find the text itself
+            start = full.lastIndexOf(inserted);
+            if (start < 0) return;
+        }
+        EditorInfo ei = getCurrentInputEditorInfo();
+        watch = DictationWatch.create(field, ei == null || ei.packageName == null ? "" : ei.packageName, full, start, inserted);
+        if (watch != null) main.postDelayed(watchEnd, WATCH_MS);
+    }
+
+    private void onWatchSettled() {
+        if (watch == null) return;
+        InputConnection ic = getCurrentInputConnection();
+        if (ic != null && watch.fieldId.equals(fieldKey()) && watch.isBaseline(fullText(ic))) return;   // untouched so far
+        endWatch();
+    }
+
+    /** Wraps up: learns from what the field holds now (or the last version seen if it is gone). */
+    private void endWatch() {
+        final DictationWatch w = watch;
+        watch = null;
+        main.removeCallbacks(watchSettle);
+        main.removeCallbacks(watchEnd);
+        if (w == null || destroyed || !prefs.learning()) return;
+        InputConnection ic = getCurrentInputConnection();
+        String cur = ic != null && w.fieldId.equals(fieldKey()) ? fullText(ic) : null;
+        final String finalText = w.finalText(cur);
+        try {
+            worker.execute(() -> prefs.learningStore().recordOutcome(w.app, w.inserted, finalText));
+        } catch (RuntimeException ignored) {}
+    }
 
     // ---- typing ----
 

@@ -64,6 +64,7 @@ public class SettingsActivity extends Activity {
         findViewById(R.id.btnBubble).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         findViewById(R.id.btnAppInfo).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:" + getPackageName()))));
+        findViewById(R.id.btnLearned).setOnClickListener(v -> startActivity(new Intent(this, LearnedActivity.class)));
         findViewById(R.id.btnPick).setOnClickListener(v ->
                 ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker());
         findViewById(R.id.btnSave).setOnClickListener(v -> { save(); Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show(); });

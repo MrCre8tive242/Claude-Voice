@@ -50,9 +50,36 @@ final class TextMerge {
      * like "Message", as the box's text, so treat text equal to the hint as empty.
      */
     static String realText(CharSequence text, CharSequence hint, boolean showingHint) {
+        return realText(text, hint, showingHint, null);
+    }
+
+    /**
+     * Like {@link #realText(CharSequence, CharSequence, boolean)}, but also treats the box's
+     * label (content description) and common chat-app placeholders ("Message", "Type a message")
+     * as empty. WhatsApp, for one, reports "Message" as the text of an empty box with no hint.
+     */
+    static String realText(CharSequence text, CharSequence hint, boolean showingHint, CharSequence label) {
         if (showingHint || text == null) return "";
         String t = text.toString();
-        if (hint != null && t.trim().equals(hint.toString().trim())) return "";
+        String n = norm(t);
+        if (n.isEmpty()) return t;
+        if (hint != null && n.equals(norm(hint.toString()))) return "";
+        if (label != null && n.equals(norm(label.toString()))) return "";
+        if (PLACEHOLDERS.contains(n)) return "";
+        return t;
+    }
+
+    private static final java.util.Set<String> PLACEHOLDERS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "message", "messages", "type a message", "write a message", "send a message", "start a message",
+            "new message", "text message", "sms message", "rcs message", "chat message", "imessage",
+            "reply", "write a reply", "add a comment", "write a comment", "add a caption", "aa",
+            "say something", "what's on your mind?", "type here", "enter message", "message here"));
+
+    /** Lowercase, trimmed, without a trailing "…" or "...". */
+    private static String norm(String s) {
+        String t = s.trim().toLowerCase(java.util.Locale.ROOT);
+        if (t.endsWith("\u2026")) t = t.substring(0, t.length() - 1).trim();
+        else if (t.endsWith("...")) t = t.substring(0, t.length() - 3).trim();
         return t;
     }
 
