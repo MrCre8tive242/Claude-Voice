@@ -1,6 +1,8 @@
 package com.cre8tive.claudevoice;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -56,5 +58,52 @@ public class TextMergeTest {
     @Test public void dictatingIntoWhatsAppPlaceholderGivesJustTheText() {
         String cur = TextMerge.realText("Message", "Message", false);
         assertEquals("Hey, check those two emails.", TextMerge.apply(cur, -1, -1, "Hey, check those two emails.", true).text);
+    }
+
+    @Test public void reportsReplacedRangeAndInsertedWords() {
+        TextMerge m = TextMerge.apply("Hello world", 5, 5, "there", true);
+        assertEquals(5, m.replaceStart);
+        assertEquals(5, m.replaceEnd);
+        assertEquals(" there", m.inserted);
+        assertEquals(6, m.textStart);
+        assertEquals("there", m.text.substring(m.textStart, m.cursor));
+        TextMerge n = TextMerge.apply("I said bye now", 7, 10, "Kind", false);
+        assertEquals(7, n.replaceStart);
+        assertEquals(10, n.replaceEnd);
+        assertEquals(7, n.textStart);
+    }
+
+    @Test public void matchesAtChecksTheExactWords() {
+        assertTrue(TextMerge.matchesAt("Hello there world", 6, "there"));
+        assertFalse(TextMerge.matchesAt("Hello there world", 5, "there"));
+        assertFalse(TextMerge.matchesAt("Hi", 1, "there"));
+        assertFalse(TextMerge.matchesAt(null, 0, "x"));
+        assertFalse(TextMerge.matchesAt("abc", -1, "a"));
+    }
+
+    @Test public void undoSwapRestoresRawWords() {
+        TextMerge m = TextMerge.apply("Hello world", 5, 5, "Cleaned.", true);
+        assertTrue(TextMerge.matchesAt(m.text, m.textStart, "Cleaned."));
+        TextMerge u = TextMerge.apply(m.text, m.textStart, m.textStart + "Cleaned.".length(), "um raw words", false);
+        assertEquals("Hello um raw words world", u.text);
+    }
+
+    @Test public void sensitiveInputTypes() {
+        assertTrue(TextMerge.sensitiveInputType(0x81));   // text | password
+        assertTrue(TextMerge.sensitiveInputType(0x91));   // text | visible password
+        assertTrue(TextMerge.sensitiveInputType(0xe1));   // text | web password
+        assertTrue(TextMerge.sensitiveInputType(0x2));    // number
+        assertTrue(TextMerge.sensitiveInputType(0x12));   // number | password
+        assertTrue(TextMerge.sensitiveInputType(0x3));    // phone
+        assertFalse(TextMerge.sensitiveInputType(0x1));   // plain text
+        assertFalse(TextMerge.sensitiveInputType(0x20001)); // text | multi-line flag etc.
+        assertFalse(TextMerge.sensitiveInputType(0xa1));  // text | email address
+        assertFalse(TextMerge.sensitiveInputType(0));
+    }
+
+    @Test public void tailKeepsTheEndOfLongText() {
+        assertEquals("short one", TextMerge.tail("  short one ", 40));
+        assertEquals("…three four five", TextMerge.tail("one two three four five", 17));
+        assertEquals("", TextMerge.tail(null, 10));
     }
 }
