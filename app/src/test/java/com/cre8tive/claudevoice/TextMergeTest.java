@@ -106,4 +106,17 @@ public class TextMergeTest {
         assertEquals("…three four five", TextMerge.tail("one two three four five", 17));
         assertEquals("", TextMerge.tail(null, 10));
     }
+
+    @org.junit.Test
+    public void chatPlaceholdersWithNoHintAreTreatedAsEmpty() {
+        // WhatsApp: empty box reports "Message" as its text, with no hint.
+        assertEquals("", TextMerge.realText("Message", null, false, null));
+        assertEquals("", TextMerge.realText("  message ", null, false, null));
+        assertEquals("", TextMerge.realText("Type a message\u2026", null, false, null));
+        assertEquals("", TextMerge.realText("Write to Jeff", null, false, "Write to Jeff"));
+        assertEquals("Message me later", TextMerge.realText("Message me later", null, false, null));
+        assertEquals("Hello", TextMerge.realText("Hello", null, false, "Message"));
+        TextMerge m = TextMerge.apply(TextMerge.realText("Message", null, false, null), -1, -1, "Hi there", true);
+        assertEquals("Hi there", m.text);
+    }
 }

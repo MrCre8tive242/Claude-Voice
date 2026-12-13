@@ -592,7 +592,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
     private boolean useAi() { return prefs.aiOn() && !prefs.apiKey().isEmpty() && !sensitive; }
 
     private static String currentText(AccessibilityNodeInfo n) {
-        return TextMerge.realText(n.getText(), n.getHintText(), n.isShowingHintText());
+        return TextMerge.realText(n.getText(), n.getHintText(), n.isShowingHintText(), n.getContentDescription());
     }
 
     private void refreshBubble() {

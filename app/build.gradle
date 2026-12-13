@@ -7,8 +7,8 @@ android {
         applicationId "com.cre8tive.claudevoice"
         minSdk 26
         targetSdk 35
-        versionCode 6
-        versionName "1.5"
+        versionCode 7
+        versionName "1.5.1"
     }
     def cvKeystore = System.getenv("CV_KEYSTORE_FILE")
     def cvSigned = cvKeystore && System.getenv("CV_KEYSTORE_PASSWORD") &&
