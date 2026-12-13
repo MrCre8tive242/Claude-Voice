@@ -6,23 +6,26 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-import com.sun.net.httpserver.HttpServer;
-
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.net.InetSocketAddress;
+import java.io.InputStreamReader;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class WhisperModelStoreTest {
-    private HttpServer server;
+    private ServerSocket server;
     private File dir;
     private byte[] body;
     private final AtomicInteger lastStatus = new AtomicInteger();
@@ -33,33 +36,47 @@ public class WhisperModelStoreTest {
         body = new byte[1000];
         Arrays.fill(body, (byte) 7);
         body[0] = 'l'; body[1] = 'm'; body[2] = 'g'; body[3] = 'g';
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/m", ex -> {
-            String range = ex.getRequestHeaders().getFirst("Range");
-            int from = 0;
-            int code = 200;
-            if (range != null) { from = Integer.parseInt(range.replaceAll("[^0-9]", "").isEmpty() ? "0" : range.substring(6, range.length() - 1)); code = 206; }
-            if (code == 206) ex.getResponseHeaders().add("Content-Range", "bytes " + from + "-" + (body.length - 1) + "/" + body.length);
-            ex.sendResponseHeaders(code, body.length - from);
-            lastStatus.set(code);
-            try (OutputStream o = ex.getResponseBody()) { o.write(body, from, body.length - from); }
+        server = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"));
+        Thread t = new Thread(() -> {
+            while (!server.isClosed()) {
+                try (Socket s = server.accept()) { handle(s); } catch (IOException e) { return; }
+            }
         });
-        server.createContext("/bad", ex -> {
-            byte[] small = new byte[100];
-            ex.sendResponseHeaders(200, small.length);
-            try (OutputStream o = ex.getResponseBody()) { o.write(small); }
-        });
-        server.start();
+        t.setDaemon(true);
+        t.start();
     }
 
-    @After public void tearDown() {
-        server.stop(0);
+    /** A tiny HTTP server: /m serves the model with Range support, /bad serves 100 bytes. */
+    private void handle(Socket s) throws IOException {
+        BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.ISO_8859_1));
+        String request = in.readLine();
+        String range = null, line;
+        while ((line = in.readLine()) != null && !line.isEmpty())
+            if (line.toLowerCase().startsWith("range:")) range = line.substring(6).trim();
+        byte[] data = request != null && request.contains("/bad") ? new byte[100] : body;
+        int from = 0, code = 200;
+        if (range != null && range.startsWith("bytes=")) {
+            from = Integer.parseInt(range.substring(6, range.length() - 1));
+            code = 206;
+        }
+        lastStatus.set(code);
+        StringBuilder h = new StringBuilder(code == 206 ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
+        if (code == 206) h.append("Content-Range: bytes ").append(from).append('-').append(data.length - 1).append('/').append(data.length).append("\r\n");
+        h.append("Content-Length: ").append(data.length - from).append("\r\nConnection: close\r\n\r\n");
+        OutputStream o = s.getOutputStream();
+        o.write(h.toString().getBytes(StandardCharsets.ISO_8859_1));
+        o.write(data, from, data.length - from);
+        o.flush();
+    }
+
+    @After public void tearDown() throws IOException {
+        server.close();
         File[] fs = dir.listFiles();
         if (fs != null) for (File f : fs) f.delete();
         dir.delete();
     }
 
-    private String url(String path) { return "http://127.0.0.1:" + server.getAddress().getPort() + path; }
+    private String url(String path) { return "http://127.0.0.1:" + server.getLocalPort() + path; }
 
     @Test public void downloadsAndInstalls() throws Exception {
         WhisperModelStore st = new WhisperModelStore(dir);
