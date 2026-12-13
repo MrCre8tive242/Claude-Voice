@@ -11,6 +11,11 @@ A floating mic bubble appears in any text box. Hold it, talk, and let go. Claude
 - **Floating bubble (recommended)**: an Accessibility service shows a mic bubble whenever a text box is focused, so you keep your normal keyboard. Hold to talk and let go to finish, or tap to start and tap to stop. Drag it to move it.
 - **Keyboard (backup)**: for apps that block the bubble.
 
+**Bubble vs keyboard**
+- **Bubble only**: live transcript chip while you talk, streamed text typed as Claude writes it, an **Undo** chip after a cleanup, tap the bubble while it is processing to cancel, and a way to hide the bubble in apps where you don't want it.
+- **Both**: speech language, fewer restart beeps on Android 13 and newer, and no lost words when the keyboard hides while you are talking.
+- **Keyboard only**: the ⌫ and punctuation keys, and "start listening when the keyboard opens".
+
 **Extras**
 - **Edit mode**: select some text, tap the mic, and say what to change ("make this more polite", "translate to Spanish").
 - **AI button**: turns cleanup off so the raw words are typed.
@@ -18,6 +23,7 @@ A floating mic bubble appears in any text box. Hold it, talk, and let go. Claude
 - **Live typing**: Claude's text appears in the field as it is written, instead of after a wait.
 - **Undo**: after a cleanup, tap the status line to get your exact words back.
 - **Continues your sentence**: Claude sees the last few lines before the cursor, so new text fits what is already there.
+- **Speech language**: pick English (US/UK), Spanish, French, Portuguese or German in the app, or leave it on the phone default.
 - Hold ⌫ to keep deleting. There are quick keys for , . ? ! @.
 - Optional: start listening as soon as the keyboard opens.
 - Password fields are typed as spoken and never sent to Claude.
@@ -25,11 +31,17 @@ A floating mic bubble appears in any text box. Hold it, talk, and let go. Claude
 - If Claude fails or is offline, the raw text is typed instead, so nothing you say is lost.
 
 ## Install
-1. Get `app-debug.apk` (from the chat, or from GitHub → Actions → "Claude Voice APK" → artifact).
+1. Get the APK (from the chat, or from GitHub → Actions → "Claude Voice APK" → artifact). It is `app-release.apk` when signing is set up, otherwise `app-debug.apk`.
 2. Open it on your phone and allow "install unknown apps" when asked.
 3. Open **Claude Voice** and do the steps there: allow the microphone, turn on the keyboard, paste your API key, and tap **Test API key**.
 4. Tap **Turn on floating bubble** and switch on **Claude Voice bubble**. On Android 13 and newer, if it says "Restricted setting", tap **App info**, then ⋮ → **Allow restricted settings**, and try again.
 5. Optional backup: in any app, switch keyboards (with the 🌐 key or the keyboard icon in the nav bar) to **Claude Voice Keyboard**.
+
+## Privacy
+- Your spoken words are turned into text on the phone, then sent to Claude (Anthropic) using your own API key.
+- With **Send context to Claude** on (the default), Claude also gets the app's name and up to 300 characters before the cursor, so the text fits what you are writing. Turn it off in the app to send only your words.
+- Password, number and phone fields are never sent to Claude.
+- Your API key stays on the phone and is only sent to `api.anthropic.com`.
 
 ## Cost
 Haiku 5.5 is the default. It costs $0.10 per million input tokens and $0.50 per million output tokens, so a typical dictation costs a tiny fraction of a cent.
@@ -39,10 +51,34 @@ Haiku 5.5 is the default. It costs $0.10 per million input tokens and $0.50 per 
 export ANDROID_HOME=/path/to/android-sdk
 ./gradlew testDebugUnitTest   # runs the Claude client against a local fake API
 ./gradlew assembleDebug       # → app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleRelease     # signed if the CV_* variables are set (see below)
 ```
+
+## Stable signing (one-time setup)
+Debug builds from CI get a new random key each time, so every update forces an uninstall, which wipes your API key and the Accessibility permission. Sign with your own key once and updates install over the top.
+
+1. Make a keystore (keep the file and passwords safe, and never commit them):
+```
+keytool -genkeypair -v -keystore claudevoice.jks -alias claudevoice \
+  -keyalg RSA -keysize 2048 -validity 10000
+```
+2. Turn it into text:
+```
+base64 -w0 claudevoice.jks > claudevoice.jks.b64     # on macOS: base64 -i claudevoice.jks
+```
+3. In the GitHub repo go to **Settings → Secrets and variables → Actions → New repository secret** and add four secrets:
+   - `CV_KEYSTORE_BASE64`: the contents of `claudevoice.jks.b64`
+   - `CV_KEYSTORE_PASSWORD`: the keystore password you chose
+   - `CV_KEY_ALIAS`: `claudevoice` (the alias from step 1)
+   - `CV_KEY_PASSWORD`: the key password (same as the keystore password if you pressed Enter)
+4. Run the "Claude Voice APK" workflow. With the secrets set it builds and uploads a signed `app-release.apk`; without them it falls back to the debug build.
+
+Switching from the old debug build to the signed build needs one last uninstall (it is a different signature), so you will set up the key and Accessibility once more. After that, updates install over the top and keep your settings.
+
+To build signed locally, export `CV_KEYSTORE_FILE`, `CV_KEYSTORE_PASSWORD`, `CV_KEY_ALIAS` and `CV_KEY_PASSWORD` and run `./gradlew assembleRelease`.
 
 ## Notes
 - Your API key is stored privately on the phone and sent only to `api.anthropic.com`.
 - The bubble types using Accessibility "set text". In apps that block that, it pastes the text or copies it to the clipboard.
-- Some phones play a short beep each time listening restarts after a pause.
+- Older phones (before Android 13) may still play a short beep each time listening restarts after a pause.
 - Ideas for later: on-device Whisper (for offline use, better accuracy, and no restart beeps).

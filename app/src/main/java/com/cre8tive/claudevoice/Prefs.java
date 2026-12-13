@@ -19,6 +19,13 @@ final class Prefs implements ClaudeClient.Settings {
     boolean aiOn() { return sp.getBoolean("aiOn", true); }
     boolean autoStart() { return sp.getBoolean("autoStart", false); }
 
+    /** Whether to send the app name and text before the cursor to Claude (default on). */
+    public boolean sendContext() { return sp.getBoolean("sendContext", true); }
+    /** BCP-47 tag such as "en-US"; empty means the phone default. */
+    public String language() { return sp.getString("language", "").trim(); }
+    void setSendContext(boolean on) { sp.edit().putBoolean("sendContext", on).apply(); }
+    void setLanguage(String tag) { sp.edit().putString("language", tag == null ? "" : tag.trim()).apply(); }
+
     int bubbleX(int def) { return sp.getInt("bubbleX", def); }
     int bubbleY(int def) { return sp.getInt("bubbleY", def); }
     void setBubblePosition(int x, int y) { sp.edit().putInt("bubbleX", x).putInt("bubbleY", y).apply(); }
@@ -29,5 +36,12 @@ final class Prefs implements ClaudeClient.Settings {
         sp.edit().putString("apiKey", key.trim()).putString("model", model)
                 .putString("style", style).putString("dictionary", dictionary)
                 .putBoolean("autoStart", autoStart).apply();
+    }
+
+    void save(String key, String model, String style, String dictionary, boolean autoStart,
+              boolean sendContext, String language) {
+        save(key, model, style, dictionary, autoStart);
+        sp.edit().putBoolean("sendContext", sendContext)
+                .putString("language", language == null ? "" : language.trim()).apply();
     }
 }

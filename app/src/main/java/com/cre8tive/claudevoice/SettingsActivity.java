@@ -10,10 +10,13 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.RadioGroup;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -22,7 +25,10 @@ public class SettingsActivity extends Activity {
     private EditText apiKey, style, dictionary;
     private RadioGroup modelGroup;
     private Button btnPermission;
-    private CheckBox autoStart;
+    private CheckBox autoStart, sendContext;
+    private Spinner languageSpinner;
+    private static final String[] LANG_NAMES = {"Phone default", "English (US)", "English (UK)", "Spanish", "French", "Portuguese", "German"};
+    private static final String[] LANG_TAGS = {"", "en-US", "en-GB", "es-ES", "fr-FR", "pt-BR", "de-DE"};
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -36,6 +42,16 @@ public class SettingsActivity extends Activity {
         btnPermission = findViewById(R.id.btnPermission);
         autoStart = findViewById(R.id.autoStart);
         autoStart.setChecked(prefs.autoStart());
+        sendContext = findViewById(R.id.sendContext);
+        sendContext.setChecked(prefs.sendContext());
+        languageSpinner = findViewById(R.id.language);
+        ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, LANG_NAMES);
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        languageSpinner.setAdapter(ad);
+        String savedLang = prefs.language();
+        int sel = 0;
+        for (int i = 0; i < LANG_TAGS.length; i++) if (LANG_TAGS[i].equalsIgnoreCase(savedLang)) sel = i;
+        languageSpinner.setSelection(sel);
         TextView testResult = findViewById(R.id.testResult);
 
         apiKey.setText(prefs.apiKey());
@@ -85,6 +101,6 @@ public class SettingsActivity extends Activity {
     private void save() {
         String model = modelGroup.getCheckedRadioButtonId() == R.id.modelSonnet ? Prefs.SONNET : Prefs.HAIKU;
         prefs.save(apiKey.getText().toString(), model, style.getText().toString(), dictionary.getText().toString(),
-                autoStart.isChecked());
+                autoStart.isChecked(), sendContext.isChecked(), LANG_TAGS[languageSpinner.getSelectedItemPosition()]);
     }
 }
