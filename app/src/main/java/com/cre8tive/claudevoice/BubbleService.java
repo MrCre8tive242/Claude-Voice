@@ -75,6 +75,15 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
     private int undoStart;
     private String undoCleaned = "", undoWith = "";
 
+    // learning: the text we typed is watched for a while, to learn from the user's fixes
+    private static final long SETTLE_MS = 2000, WATCH_MS = 60000;
+    private DictationWatch watch;
+    private AccessibilityNodeInfo watchNode;
+    private int lastTextStart;
+    private String lastMerged = "";
+    private final Runnable watchSettle = () -> { if (!destroyed) onWatchSettled(); };
+    private final Runnable watchEnd = () -> { if (!destroyed) finishWatch(); };
+
     // snooze: hide the bubble for this app until the focused app changes
     private String snoozedPkg, currentPkg, hintPkg;
 
@@ -83,7 +92,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
     private int downX, downY;
     private boolean dragging, holding, startedThisTouch;
     private final Runnable holdStart = () -> { holding = true; startedThisTouch = startDictation(); };
-    private final Runnable focusCheck = this::updateVisibility;
+    private final Runnable focusCheck = () -> { updateVisibility(); checkWatchFocus(); };
     private final Runnable hideChipRunnable = this::hideChip;
     private final Runnable deadline = () -> {
         if (!destroyed && state == State.PROCESSING)
@@ -102,6 +111,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
         if (destroyed) return;
         main.removeCallbacks(focusCheck);
         main.postDelayed(focusCheck, 120);
+        if (watch != null && event.getEventType() == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) onWatchedTextChanged(event);
     }
 
     @Override public void onInterrupt() {}
@@ -116,6 +126,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
         destroyed = true;
         gen++;
         main.removeCallbacksAndMessages(null);
+        watch = null; watchNode = null;
         pulse.stop();
         if (speech != null) speech.destroy();
         if (chip != null && chip.isAttachedToWindow()) wm.removeView(chip);
@@ -316,6 +327,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
         final String cleaned = undoCleaned, with = undoWith;
         clearUndo();
         hideChip();
+        cancelWatch();   // the user took our text back out: nothing to learn from it
         if (n == null || destroyed) return;
         if (!n.refresh() || !isInputFocus(n)) { copy(with); msg("Left the text box, so your original words were copied"); return; }
         String cur = currentText(n);
@@ -334,6 +346,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
         AccessibilityNodeInfo f = findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
         if (f == null || !f.isEditable()) { msg("Tap into a text box first"); return false; }
         clearUndo();
+        finishWatch();
         target = f;
         sensitive = f.isPassword() || TextMerge.sensitiveInputType(f.getInputType());
         String text = currentText(f);
@@ -410,7 +423,10 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
                 state = State.IDLE;
                 refreshBubble();
                 hideChip();
-                if (res != null) insert(node, res, selection.isEmpty(), selection.isEmpty() ? raw : selection);
+                if (res != null) {
+                    if (insert(node, res, selection.isEmpty(), selection.isEmpty() ? raw : selection)
+                            && selection.isEmpty()) startWatch(node, res);
+                }
                 else if (selection.isEmpty()) { if (insert(node, raw, true, null)) msg(err + " — typed your words as spoken"); }
                 else msg(err + " — your text was left unchanged");
             });
@@ -460,6 +476,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
         int s = cur.isEmpty() ? -1 : node.getTextSelectionStart(), e = cur.isEmpty() ? -1 : node.getTextSelectionEnd();
         TextMerge m = TextMerge.apply(cur, s, e, text, spaceIfNeeded);
         if (!replaceRange(node, cur, m.replaceStart, m.replaceEnd, m.inserted, m.cursor)) return false;
+        lastMerged = m.text; lastTextStart = m.textStart;
         if (undoText != null && !undoText.equals(text)) {
             undoNode = node; undoStart = m.textStart; undoCleaned = text; undoWith = undoText;
             showUndo();
@@ -512,6 +529,62 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
             }, 700);
         }
         return true;
+    }
+
+    // ---- learning from the user's fixes ----
+
+    /** Starts watching the text we just typed (never in password, number or phone boxes). */
+    private void startWatch(AccessibilityNodeInfo node, String inserted) {
+        cancelWatch();
+        if (sensitive || !prefs.learning() || node == null) return;
+        String pkg = node.getPackageName() == null ? "" : node.getPackageName().toString();
+        DictationWatch w = DictationWatch.create(node.getViewIdResourceName() + "@" + pkg, pkg, lastMerged, lastTextStart, inserted);
+        if (w == null) return;
+        watch = w;
+        watchNode = node;
+        main.postDelayed(watchEnd, WATCH_MS);
+    }
+
+    private void cancelWatch() {
+        main.removeCallbacks(watchSettle);
+        main.removeCallbacks(watchEnd);
+        watch = null;
+        watchNode = null;
+    }
+
+    private void onWatchedTextChanged(AccessibilityEvent event) {
+        AccessibilityNodeInfo src = event.getSource();
+        if (src == null || watchNode == null || !src.equals(watchNode)) return;
+        if (watchNode.refresh()) watch.note(currentText(watchNode));
+        main.removeCallbacks(watchSettle);
+        main.postDelayed(watchSettle, SETTLE_MS);
+    }
+
+    /** The text stopped changing: if the user edited it, learn from it. */
+    private void onWatchSettled() {
+        if (watch == null || watchNode == null) return;
+        if (watchNode.refresh() && watch.isBaseline(currentText(watchNode))) return;   // untouched so far: keep watching
+        finishWatch();
+    }
+
+    /** The user left the box we typed into: wrap up. */
+    private void checkWatchFocus() {
+        if (watch == null || destroyed) return;
+        AccessibilityNodeInfo f = findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        if (f == null || watchNode == null || !f.equals(watchNode)) finishWatch();
+    }
+
+    /** Reads what the field holds now and teaches the store (off the main thread). */
+    private void finishWatch() {
+        final DictationWatch w = watch;
+        final AccessibilityNodeInfo n = watchNode;
+        cancelWatch();
+        if (w == null || destroyed || !prefs.learning()) return;
+        String cur = n != null && n.refresh() ? currentText(n) : null;
+        final String finalText = w.finalText(cur);
+        try {
+            worker.execute(() -> prefs.learningStore().recordOutcome(w.app, w.inserted, finalText));
+        } catch (RuntimeException ignored) {}
     }
 
     // ---- helpers ----

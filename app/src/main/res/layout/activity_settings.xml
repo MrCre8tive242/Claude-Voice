@@ -53,6 +53,11 @@
     <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="13sp"
         android:text="Claude always gets what you say. With this on it also gets the app's name and up to 300 characters before the cursor. Password, number and phone fields are never sent." />
 
+    <Button android:id="@+id/btnLearned" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="10dp" android:text="What I've learned (and Learning on/off)" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="13sp"
+        android:text="Learns from your fixes and recent messages, stored only on this phone; recent examples are sent to Claude with each request." />
+
     <Button android:id="@+id/btnSave" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="12dp" android:text="Save" />
     <Button android:id="@+id/btnTest" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Test API key" />
