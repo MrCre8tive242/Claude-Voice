@@ -31,6 +31,7 @@ Java_com_cre8tive_claudevoice_WhisperNative_nativeInit(JNIEnv *env, jclass, jstr
     if (p == nullptr) return 0;
     whisper_context_params cp = whisper_context_default_params();
     cp.use_gpu = false;
+    cp.flash_attn = true;          // faster attention on CPU
     whisper_context *ctx = whisper_init_from_file_with_params(p, cp);
     if (ctx == nullptr) LOGE("could not load model %s", p);
     env->ReleaseStringUTFChars(path, p);
@@ -50,8 +51,15 @@ Java_com_cre8tive_claudevoice_WhisperNative_nativeTranscribe(JNIEnv *env, jclass
     std::string initial = bytes_to_string(env, prompt);
     if (language.empty()) language = "auto";
 
-    whisper_full_params wp = whisper_full_default_params(WHISPER_SAMPLING_BEAM_SEARCH);
-    wp.beam_search.beam_size = 3;
+    // Greedy decoding: about 2-3x faster than beam search, nearly the same accuracy for dictation.
+    whisper_full_params wp = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
+    wp.greedy.best_of = 1;
+    // Whisper pads every clip to 30 s; encode only what we have plus a margin
+    // (50 frames per second of audio). A 5 s clip encodes ~4x faster.
+    int ctxFrames = (int) nSamples / 320 + 128;
+    if (ctxFrames < 384) ctxFrames = 384;
+    if (ctxFrames > 1500) ctxFrames = 1500;
+    wp.audio_ctx = ctxFrames;
     wp.n_threads = nThreads < 1 ? 1 : nThreads;
     wp.translate = false;
     wp.no_context = true;          // we pass our own prompt

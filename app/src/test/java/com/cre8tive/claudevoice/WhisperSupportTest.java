@@ -118,7 +118,7 @@ public class WhisperSupportTest {
     // ---- chunk split ----
 
     @Test public void tooShortNeverSplits() {
-        short[] a = audio(7.5, 5, 6);
+        short[] a = audio(4.5, 5, 6);
         assertEquals(-1, WhisperSupport.findSplit(a, 0, a.length));
     }
 

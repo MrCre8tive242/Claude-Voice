@@ -10,9 +10,9 @@ final class WhisperSupport {
 
     static final int SAMPLE_RATE = 16000;
     /** Start transcribing a chunk once this much audio is waiting. */
-    static final int MIN_CHUNK = 8 * SAMPLE_RATE;
+    static final int MIN_CHUNK = 5 * SAMPLE_RATE;
     /** Cut a chunk anyway at this length, even without a clear pause. */
-    static final int FORCE_CHUNK = 14 * SAMPLE_RATE;
+    static final int FORCE_CHUNK = 10 * SAMPLE_RATE;
     static final int SEARCH_WINDOW = 3 * SAMPLE_RATE;
     static final int QUIET_WINDOW = SAMPLE_RATE / 5;      // 200 ms
     static final int QUIET_STEP = SAMPLE_RATE / 20;       // 50 ms
