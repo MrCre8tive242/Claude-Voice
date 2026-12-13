@@ -36,6 +36,11 @@ final class SpeechLoop implements RecognitionListener {
     private final StringBuilder transcript = new StringBuilder();
     private String partial = "";
     private int silentRounds;
+    /** True while the current round is a segmented session (API 33+). */
+    private boolean segmentedRound;
+    private int segmentsThisRound;
+    /** Set once a segmented session fails; we then use the restart loop. */
+    private boolean segmentedBroken;
 
     private final Runnable listenTask = () -> { if (listening) listen(); };
     private final Runnable stopTimeout = () -> { if (stopping) finish(); };
@@ -55,6 +60,7 @@ final class SpeechLoop implements RecognitionListener {
         transcript.setLength(0);
         partial = "";
         silentRounds = 0;
+        segmentedBroken = false;
         listening = true;
         stopping = false;
         listen();
@@ -66,7 +72,7 @@ final class SpeechLoop implements RecognitionListener {
         listening = false;
         stopping = true;
         main.removeCallbacks(listenTask);
-        recognizer.stopListening();
+        if (recognizer != null) recognizer.stopListening();
         main.removeCallbacks(stopTimeout);
         main.postDelayed(stopTimeout, 2000);   // some recognizers never send a final result
     }
@@ -89,8 +95,18 @@ final class SpeechLoop implements RecognitionListener {
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L);
-        if (Build.VERSION.SDK_INT >= 33) i.putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING,
-                RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY);
+        String lang = new Prefs(ctx).language();
+        if (!lang.isEmpty()) i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
+        segmentedRound = false;
+        segmentsThisRound = 0;
+        if (Build.VERSION.SDK_INT >= 33) {
+            i.putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY);
+            if (!segmentedBroken) {
+                // One continuous session: no restarts, so no restart beeps.
+                i.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, true);
+                segmentedRound = true;
+            }
+        }
         recognizer.startListening(i);
     }
 
@@ -99,10 +115,15 @@ final class SpeechLoop implements RecognitionListener {
         listening = stopping = false;
         main.removeCallbacks(listenTask);
         main.removeCallbacks(stopTimeout);
-        if (!partial.isEmpty()) append(partial);
-        partial = "";
+        commitPartial();
         if (recognizer != null) recognizer.cancel();
         cb.onDone(transcript.toString().trim());
+    }
+
+    /** Moves any in-progress words into the transcript so a restart can't overwrite them. */
+    private void commitPartial() {
+        if (!partial.isEmpty()) append(partial);
+        partial = "";
     }
 
     private void append(String s) {
@@ -121,17 +142,47 @@ final class SpeechLoop implements RecognitionListener {
     @Override public void onResults(Bundle b) {
         if (!active()) return;
         String r = best(b);
-        if (r != null && !r.isEmpty()) { append(r); silentRounds = 0; cb.onHeard(transcript.toString()); }
+        // In a segmented session the words already arrived as segments.
+        boolean dup = segmentedRound && segmentsThisRound > 0;
+        if (!dup && r != null && !r.isEmpty()) { append(r); silentRounds = 0; cb.onHeard(transcript.toString()); }
+        else if (dup) commitPartial();
         partial = "";
-        if (listening) main.postDelayed(listenTask, 60);
+        if (listening) main.postDelayed(listenTask, segmentedRound ? 0 : 60);
         else finish();
+    }
+
+    /** API 33+: a chunk of a segmented session is final. */
+    @Override public void onSegmentResults(Bundle b) {
+        if (!active()) return;
+        String r = best(b);
+        partial = "";
+        segmentsThisRound++;
+        if (r != null && !r.isEmpty()) { append(r); silentRounds = 0; cb.onHeard(transcript.toString()); }
+    }
+
+    /** API 33+: the segmented session is over (we stopped it, or it ended on its own). */
+    @Override public void onEndOfSegmentedSession() {
+        if (!active()) return;
+        commitPartial();
+        if (stopping) { finish(); return; }
+        if (segmentsThisRound == 0 && ++silentRounds >= MAX_SILENT_ROUNDS) { finish(); return; }
+        main.postDelayed(listenTask, 60);
     }
 
     @Override public void onError(int error) {
         if (!active()) return;
+        // Stopped by the user: never turn a late error into a failure.
+        if (stopping) { finish(); return; }
         boolean quiet = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
         boolean busy = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY;
+        if (segmentedRound && !quiet && !busy && transcript.length() == 0 && partial.isEmpty()) {
+            // Segmented sessions aren't supported here: fall back to the restart loop.
+            segmentedBroken = true;
+            main.postDelayed(listenTask, 100);
+            return;
+        }
         if (listening && (quiet || busy) && ++silentRounds < MAX_SILENT_ROUNDS) {
+            commitPartial();   // keep the words from this round before the next one starts
             main.postDelayed(listenTask, busy ? 300 : 60);
             return;
         }

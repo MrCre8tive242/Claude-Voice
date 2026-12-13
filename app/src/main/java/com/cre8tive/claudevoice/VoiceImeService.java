@@ -7,12 +7,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.speech.RecognitionListener;
-import android.speech.RecognizerIntent;
-import android.speech.SpeechRecognizer;
 import android.text.InputType;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
@@ -25,8 +21,8 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.ImageButton;
 import android.widget.TextView;
+import android.widget.Toast;
 
-import java.util.ArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -34,26 +30,25 @@ import java.util.concurrent.Executors;
  * The keyboard. Tap mic, talk as long as you want (recognition restarts itself
  * after pauses), tap again, and the cleaned-up text streams into the field.
  */
-public class VoiceImeService extends InputMethodService implements RecognitionListener {
+public class VoiceImeService extends InputMethodService {
 
     private enum State { IDLE, LISTENING, STOPPING, PROCESSING }
 
     private static final int COLOR_IDLE = 0xFFD97757, COLOR_LISTENING = 0xFFE5484D, COLOR_BUSY = 0xFF6E6E73;
-    /** Silent listening rounds in a row before we stop on our own. */
-    private static final int MAX_SILENT_ROUNDS = 4;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
 
     private Prefs prefs;
     private ClaudeClient claude;
-    private SpeechRecognizer recognizer;
+    private SpeechLoop speech;
+    private boolean destroyed, userStopped;
+    private String dictationField = "";
+    /** Bumped whenever the target field may have changed. */
+    private int inputGeneration;
 
     private State state = State.IDLE;
-    private final StringBuilder transcript = new StringBuilder();
-    private String partial = "";
     private String selectionAtStart = "";
-    private int silentRounds;
 
     // Undo: the text we last typed, and what to put back instead.
     private String undoInserted, undoOriginal;
@@ -63,8 +58,6 @@ public class VoiceImeService extends InputMethodService implements RecognitionLi
     private Button mode;
     private final Pulse pulse = new Pulse();
 
-    private final Runnable listenTask = () -> { if (state == State.LISTENING) listen(); };
-    private final Runnable stopTimeout = () -> { if (state == State.STOPPING) finishDictation(); };
     private final Runnable deleteRepeat = new Runnable() {
         @Override public void run() {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
@@ -76,6 +69,7 @@ public class VoiceImeService extends InputMethodService implements RecognitionLi
         super.onCreate();
         prefs = new Prefs(this);
         claude = new ClaudeClient(prefs);
+        speech = new SpeechLoop(this, speechCb);
     }
 
     @Override public View onCreateInputView() {
@@ -117,8 +111,19 @@ public class VoiceImeService extends InputMethodService implements RecognitionLi
         return v;
     }
 
+    @Override public void onStartInput(EditorInfo attribute, boolean restarting) {
+        super.onStartInput(attribute, restarting);
+        if (!restarting) inputGeneration++;
+    }
+
+    @Override public void onFinishInput() {
+        super.onFinishInput();
+        inputGeneration++;
+    }
+
     @Override public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
+        if (!restarting) inputGeneration++;
         refreshMode();
         if (state != State.IDLE) return;
         if (prefs.apiKey().isEmpty() && prefs.aiOn()) setStatus("Open the Claude Voice app to add your API key");
@@ -129,18 +134,35 @@ public class VoiceImeService extends InputMethodService implements RecognitionLi
     @Override public void onFinishInputView(boolean finishing) {
         super.onFinishInputView(finishing);
         main.removeCallbacks(deleteRepeat);
-        if (state == State.LISTENING) cancelListening("Tap the mic and talk");
+        // Don't throw words away: stop and let the result be typed or copied.
+        if (state == State.LISTENING) stopDictation();
     }
 
     @Override public void onDestroy() {
+        destroyed = true;
         main.removeCallbacksAndMessages(null);
         pulse.stop();
-        if (recognizer != null) recognizer.destroy();
+        speech.destroy();
         worker.shutdownNow();
         super.onDestroy();
     }
 
     // ---- mic / speech ----
+
+    private final SpeechLoop.Callback speechCb = new SpeechLoop.Callback() {
+        @Override public void onHeard(String soFar) {
+            if (!destroyed && (state == State.LISTENING || state == State.STOPPING)) setStatus(soFar);
+        }
+        @Override public void onLevel(float rms) {}
+        @Override public void onDone(String transcript) {
+            if (!destroyed && (state == State.LISTENING || state == State.STOPPING)) finishDictation(transcript);
+        }
+        @Override public void onFailed(String message) {
+            if (destroyed || (state != State.LISTENING && state != State.STOPPING)) return;
+            setState(State.IDLE);
+            setStatus(message);
+        }
+    };
 
     private void onMicTap() {
         if (state == State.IDLE) startDictation();
@@ -153,129 +175,79 @@ public class VoiceImeService extends InputMethodService implements RecognitionLi
             startActivity(new Intent(this, SettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             return;
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            setStatus("No speech recognizer on this phone. Install or update the Google app.");
-            return;
-        }
-        if (recognizer == null) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this);
-            recognizer.setRecognitionListener(this);
-        }
         clearUndo();
         InputConnection ic = getCurrentInputConnection();
         CharSequence sel = ic == null ? null : ic.getSelectedText(0);
         selectionAtStart = sel == null ? "" : sel.toString();
-        transcript.setLength(0);
-        partial = "";
-        silentRounds = 0;
+        String err = speech.start();
+        if (err != null) { setStatus(err); return; }
+        dictationField = fieldKey();
+        userStopped = false;
         setState(State.LISTENING);
         setStatus(selectionAtStart.isEmpty() ? "Listening… tap to finish" : "Say how to change the selected text…");
-        listen();
         // Open the connection to Claude while the user is still talking.
         if (useAi()) worker.execute(claude::warmUp);
     }
 
-    private void listen() {
-        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
-                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L);
-        if (Build.VERSION.SDK_INT >= 33) i.putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING,
-                RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY);
-        recognizer.startListening(i);
-    }
-
     private void stopDictation() {
+        userStopped = true;
         setState(State.STOPPING);
         setStatus("Finishing…");
-        main.removeCallbacks(listenTask);
-        recognizer.stopListening();
-        // Some recognizers never send a final result after stop; don't hang.
-        main.removeCallbacks(stopTimeout);
-        main.postDelayed(stopTimeout, 2000);
+        speech.stop();
     }
 
     private void cancelListening(String message) {
-        main.removeCallbacks(listenTask);
-        main.removeCallbacks(stopTimeout);
-        if (recognizer != null) recognizer.cancel();
+        speech.cancel();
         setState(State.IDLE);
         setStatus(message);
     }
 
-    @Override public void onPartialResults(Bundle b) {
-        String p = best(b);
-        if (p != null && !p.isEmpty() && (state == State.LISTENING || state == State.STOPPING)) {
-            partial = p;
-            silentRounds = 0;
-            setStatus(joined(partial));
-        }
-    }
-
-    @Override public void onResults(Bundle b) {
-        if (state != State.LISTENING && state != State.STOPPING) return;
-        String r = best(b);
-        if (r != null && !r.isEmpty()) {
-            if (transcript.length() > 0) transcript.append(' ');
-            transcript.append(r);
-            silentRounds = 0;
-            setStatus(transcript.toString());
-        }
-        partial = "";
-        if (state == State.LISTENING) main.postDelayed(listenTask, 60);   // keep going through pauses
-        else finishDictation();
-    }
-
-    @Override public void onError(int error) {
-        if (state != State.LISTENING && state != State.STOPPING) return;
-        boolean quiet = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
-        boolean busy = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY;
-
-        if (state == State.LISTENING && (quiet || busy)) {
-            if (++silentRounds < MAX_SILENT_ROUNDS) { main.postDelayed(listenTask, busy ? 300 : 60); return; }
-            // Long silence: wrap up with what we have instead of listening forever.
-            if (hasWords()) finishDictation();
-            else cancelListening("Stopped listening. Tap the mic to start again.");
+    private void finishDictation(String rawText) {
+        final String raw = rawText == null ? "" : rawText.trim();
+        if (raw.isEmpty()) {
+            setState(State.IDLE);
+            setStatus(userStopped ? "Didn't catch that. Tap the mic and try again."
+                    : "Stopped listening. Tap the mic to start again.");
             return;
         }
-        if (hasWords()) { finishDictation(); return; }
-        cancelListening(quiet ? "Didn't catch that. Tap the mic and try again." : describe(error));
-    }
-
-    private void finishDictation() {
-        if (state != State.LISTENING && state != State.STOPPING) return;
-        main.removeCallbacks(listenTask);
-        main.removeCallbacks(stopTimeout);
-        if (!partial.isEmpty()) { if (transcript.length() > 0) transcript.append(' '); transcript.append(partial); partial = ""; }
-        if (recognizer != null) recognizer.cancel();
-        final String raw = transcript.toString().trim();
-        if (raw.isEmpty()) { setState(State.IDLE); setStatus("Didn't catch that. Tap the mic and try again."); return; }
 
         final String selection = selectionAtStart;
+        final String field = dictationField;
         final InputConnection ic0 = getCurrentInputConnection();
+
+        // Keyboard closed or the user moved elsewhere while we were finishing.
+        if (ic0 == null || !field.equals(fieldKey())) {
+            setState(State.IDLE);
+            copyToClipboard(raw);
+            toast("Keyboard closed, so your text was copied. Paste it where you want it.");
+            setStatus("Copied to clipboard. Paste it where you want it.");
+            return;
+        }
+
         final String prefix = selection.isEmpty() ? spacePrefix(ic0) : "";
 
         if (!useAi()) {
             setState(State.IDLE);
-            if (ic0 != null) ic0.commitText(prefix + raw, 1);
-            setStatus(isPasswordField() ? "Typed as spoken (password field, AI skipped)" : "Typed as spoken (AI off)");
+            ic0.commitText(prefix + raw, 1);
+            setStatus(isPasswordField() ? "Typed as spoken (password field, AI skipped)"
+                    : isSensitiveField() ? "Typed as spoken (number field, AI skipped)"
+                    : "Typed as spoken (AI off)");
             return;
         }
 
         setState(State.PROCESSING);
         setStatus("Claude is cleaning it up…");
-        final String field = fieldKey();
         final EditorInfo ei = getCurrentInputEditorInfo();
-        final String app = ei == null || ei.packageName == null ? "" : ei.packageName;
-        CharSequence b = selection.isEmpty() && ic0 != null ? ic0.getTextBeforeCursor(300, 0) : null;
+        final boolean ctx = prefs.sendContext();
+        final String app = !ctx || ei == null || ei.packageName == null ? "" : ei.packageName;
+        CharSequence b = ctx && selection.isEmpty() ? ic0.getTextBeforeCursor(300, 0) : null;
         final String before = b == null ? "" : b.toString();
         final boolean[] streamed = {false};   // touched on the main thread only
 
         // Show Claude's text in the field as it arrives.
         final ClaudeClient.Listener live = soFar -> main.post(() -> {
             InputConnection ic = getCurrentInputConnection();
-            if (state != State.PROCESSING || ic == null || !field.equals(fieldKey())) return;
+            if (destroyed || state != State.PROCESSING || ic == null || !field.equals(fieldKey())) return;
             ic.setComposingText(prefix + soFar, 1);
             streamed[0] = true;
         });
@@ -288,7 +260,7 @@ public class VoiceImeService extends InputMethodService implements RecognitionLi
                 error = e.getMessage() == null ? "Couldn't reach Claude" : e.getMessage();
             }
             final String res = result, err = error;
-            main.post(() -> finishProcessing(field, prefix, raw, selection, res, err, streamed[0]));
+            main.post(() -> { if (!destroyed) finishProcessing(field, prefix, raw, selection, res, err, streamed[0]); });
         });
     }
 
@@ -302,6 +274,7 @@ public class VoiceImeService extends InputMethodService implements RecognitionLi
         if (ic == null || !field.equals(fieldKey())) {
             if (result != null || !editMode) {
                 copyToClipboard(result != null ? result : raw);
+                toast("You switched fields, so the text was copied.");
                 setStatus("You switched fields, so the text was copied. Paste it where you want it.");
             }
             return;
@@ -380,9 +353,7 @@ public class VoiceImeService extends InputMethodService implements RecognitionLi
 
     // ---- helpers ----
 
-    private boolean useAi() { return prefs.aiOn() && !prefs.apiKey().isEmpty() && !isPasswordField(); }
-
-    private boolean hasWords() { return transcript.length() > 0 || !partial.isEmpty(); }
+    private boolean useAi() { return prefs.aiOn() && !prefs.apiKey().isEmpty() && !isSensitiveField(); }
 
     /** A space if the text before the cursor doesn't already end with whitespace. */
     private static String spacePrefix(InputConnection ic) {
@@ -393,7 +364,7 @@ public class VoiceImeService extends InputMethodService implements RecognitionLi
     /** Identifies the field being typed into, to notice if the user leaves it mid-request. */
     private String fieldKey() {
         EditorInfo ei = getCurrentInputEditorInfo();
-        return ei == null ? "" : ei.packageName + ":" + ei.fieldId;
+        return ei == null ? "" : ei.packageName + ":" + ei.fieldId + ":" + inputGeneration;
     }
 
     /** Password fields are typed as spoken and never sent to Claude. */
@@ -407,21 +378,20 @@ public class VoiceImeService extends InputMethodService implements RecognitionLi
         return cls == InputType.TYPE_CLASS_NUMBER && var == InputType.TYPE_NUMBER_VARIATION_PASSWORD;
     }
 
+    /** Password, number and phone fields are typed as spoken and never sent to Claude. */
+    private boolean isSensitiveField() {
+        if (isPasswordField()) return true;
+        EditorInfo ei = getCurrentInputEditorInfo();
+        if (ei == null) return false;
+        int cls = ei.inputType & InputType.TYPE_MASK_CLASS;
+        return cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE;
+    }
+
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+
     private void copyToClipboard(String text) {
         ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         cm.setPrimaryClip(ClipData.newPlainText("Claude Voice", text));
-    }
-
-    private static String describe(int error) {
-        switch (error) {
-            case SpeechRecognizer.ERROR_NETWORK:
-            case SpeechRecognizer.ERROR_NETWORK_TIMEOUT: return "Speech recognition needs internet right now. Check your connection.";
-            case SpeechRecognizer.ERROR_AUDIO: return "Microphone problem. Is another app using it?";
-            case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS: return "Microphone not allowed. Open the Claude Voice app to allow it.";
-            case SpeechRecognizer.ERROR_RECOGNIZER_BUSY: return "Speech recognizer is busy. Try again in a moment.";
-            case 12: case 13: return "Your speech language isn't downloaded. Check Google voice typing settings.";
-            default: return "Speech error " + error + ". Tap the mic and try again.";
-        }
     }
 
     private void setState(State s) { state = s; refreshMic(); }
@@ -440,22 +410,5 @@ public class VoiceImeService extends InputMethodService implements RecognitionLi
         mode.setAlpha(on ? 1f : 0.5f);
     }
 
-    private String joined(String p) {
-        String t = transcript.toString();
-        return t.isEmpty() ? p : t + " " + p;
-    }
-
-    private static String best(Bundle b) {
-        ArrayList<String> r = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-        return r == null || r.isEmpty() ? null : r.get(0);
-    }
-
     private void setStatus(String s) { if (status != null) status.setText(s); }
-
-    @Override public void onRmsChanged(float rms) {}
-    @Override public void onReadyForSpeech(Bundle b) {}
-    @Override public void onBeginningOfSpeech() {}
-    @Override public void onBufferReceived(byte[] buffer) {}
-    @Override public void onEndOfSpeech() {}
-    @Override public void onEvent(int type, Bundle b) {}
 }
