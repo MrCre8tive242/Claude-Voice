@@ -3,7 +3,7 @@
 A floating mic bubble appears in any text box. Hold it, talk, and let go. Claude cleans up what you said and types it in.
 
 **How it works**
-1. **Speech to text on the phone**, using Android's built-in recognizer (Google's, free, with no key needed). It keeps listening through pauses until you tap again.
+1. **Speech to text**, either **Whisper running on your phone** (free, private, works offline once its model is downloaded) or Android's built-in recognizer (Google's, free, instant, needs internet). See **Speech engines** below. It keeps listening through pauses until you tap again.
 2. **Cleanup by Claude**, using your own API key. It removes filler words, fixes punctuation, applies "no wait, I mean…" corrections, formats lists, and matches the tone of the app you're typing in.
 3. **Typed into the text box** you're in.
 
@@ -30,6 +30,22 @@ A floating mic bubble appears in any text box. Hold it, talk, and let go. Claude
 - If you switch apps while Claude is working, the text is copied to the clipboard instead of typed into the wrong place.
 - If Claude fails or is offline, the raw text is typed instead, so nothing you say is lost.
 
+## Speech engines
+Pick one under **Speech engine** in the app.
+
+**Whisper on this phone (more accurate, free)**
+- Runs OpenAI's Whisper model on the phone with whisper.cpp. Free, private (your voice never leaves the phone), and works offline after the one-time model download.
+- Expect about 1 to 3 seconds of waiting after you finish talking on a fast phone. While you talk, long recordings are transcribed in pieces at your pauses, so the wait stays short and the live chip fills in piece by piece rather than word by word.
+- Two models, both multilingual and downloaded from Hugging Face (use Wi-Fi): **Fast** (about 57 MB) and **Accurate** (about 181 MB, the default). Models are not part of the APK. Use **Download model** and **Delete model** in the app. A stopped download continues where it left off.
+- Your spelling list and learned words are passed to Whisper as a hint so names come out right. The speech language setting is used too ("Phone default" lets Whisper detect the language).
+- Recordings are capped at 5 minutes. The first dictation after a while takes a moment longer while the model loads.
+- If Whisper cannot load, the app switches to Google for that dictation and tells you once.
+
+**Google (instant, needs internet)**
+- Android's built-in recognizer. Words show up as you speak, but it needs internet and is less accurate for some accents.
+
+**How to switch**: open the app, choose the engine in **Speech engine**, and Save. Until you choose, the app uses Whisper once a model is downloaded and Google before that.
+
 ## Learning
 Claude Voice can learn how you talk and write. It is on by default and can be switched off in **What I've learned** (button in the app).
 - **Word fixes**: after the app types text, it watches that box for about a minute. When you fix a word ("Nasaw" to "Nassau"), it remembers the pair. Once you have made the same fix twice, it is "learned": the right word is added to the spelling list sent to Claude, along with a short "heard -> meant" list, and it is also offered to the speech recognizer as a hint.
@@ -47,7 +63,7 @@ Claude Voice can learn how you talk and write. It is on by default and can be sw
 5. Optional backup: in any app, switch keyboards (with the 🌐 key or the keyboard icon in the nav bar) to **Claude Voice Keyboard**.
 
 ## Privacy
-- Your spoken words are turned into text on the phone, then sent to Claude (Anthropic) using your own API key.
+- Your spoken words are turned into text (on the phone with Whisper, or by Android's recognizer, which uses Google online), then the text is sent to Claude (Anthropic) using your own API key.
 - With **Send context to Claude** on (the default), Claude also gets the app's name and up to 300 characters before the cursor, so the text fits what you are writing. Turn it off in the app to send only your words.
 - Password, number and phone fields are never sent to Claude.
 - With **Learning** on (the default), Claude also gets your learned words, learned "heard -> meant" fixes and up to 5 of your recent messages as examples of how you write. Turn Learning off, or delete items, in **What I've learned**.
@@ -60,7 +76,7 @@ Haiku 5.5 is the default. It costs $0.10 per million input tokens and $0.50 per 
 ```
 export ANDROID_HOME=/path/to/android-sdk
 ./gradlew testDebugUnitTest   # runs the Claude client against a local fake API
-./gradlew assembleDebug       # → app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleDebug       # → app/build/outputs/apk/debug/app-debug.apk (needs the NDK 27.2.12479018 and CMake 3.22.1; downloads whisper.cpp v1.9.6)
 ./gradlew assembleRelease     # signed if the CV_* variables are set (see below)
 ```
 
@@ -91,4 +107,4 @@ To build signed locally, export `CV_KEYSTORE_FILE`, `CV_KEYSTORE_PASSWORD`, `CV_
 - Your API key is stored privately on the phone and sent only to `api.anthropic.com`.
 - The bubble types using Accessibility "set text". In apps that block that, it pastes the text or copies it to the clipboard.
 - Older phones (before Android 13) may still play a short beep each time listening restarts after a pause.
-- Ideas for later: on-device Whisper (for offline use, better accuracy, and no restart beeps).
+- Whisper is built for 64-bit ARM phones only (arm64-v8a).

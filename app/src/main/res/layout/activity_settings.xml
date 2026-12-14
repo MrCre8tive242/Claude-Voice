@@ -45,6 +45,27 @@
     <CheckBox android:id="@+id/autoStart" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="10dp" android:text="Start listening as soon as the keyboard opens" />
 
+    <TextView style="@style/Label" android:text="Speech engine" />
+    <Spinner android:id="@+id/speechEngine" android:layout_width="match_parent" android:layout_height="wrap_content" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="13sp"
+        android:text="Whisper runs on this phone: more accurate, private, and works offline once the model is downloaded. Expect about 1 to 3 seconds of waiting after you finish talking. Google is instant but needs internet." />
+
+    <TextView style="@style/Label" android:text="Whisper model" />
+    <RadioGroup android:id="@+id/whisperModelGroup" android:layout_width="match_parent" android:layout_height="wrap_content">
+        <RadioButton android:id="@+id/whisperFast" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="Fast (~57 MB)" />
+        <RadioButton android:id="@+id/whisperAccurate" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="Accurate (~181 MB, recommended)" />
+    </RadioGroup>
+    <TextView android:id="@+id/whisperStatus" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingTop="6dp" android:textSize="13sp" />
+    <ProgressBar android:id="@+id/whisperProgress" style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent" android:layout_height="wrap_content" android:max="1000" android:visibility="gone" />
+    <Button android:id="@+id/btnWhisperDownload" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Download model" />
+    <Button android:id="@+id/btnWhisperDelete" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Delete model" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="13sp"
+        android:text="The model is a one-time download from Hugging Face. Use Wi-Fi if you can. If a download stops, tap Download again and it continues where it left off." />
+
     <TextView style="@style/Label" android:text="Speech language" />
     <Spinner android:id="@+id/language" android:layout_width="match_parent" android:layout_height="wrap_content" />
 

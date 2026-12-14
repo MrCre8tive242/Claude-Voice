@@ -16,7 +16,7 @@ import java.util.ArrayList;
  * Listens until told to stop, restarting the recognizer after pauses, and
  * hands back the whole transcript. Must be used on the main thread.
  */
-final class SpeechLoop implements RecognitionListener {
+final class SpeechLoop implements RecognitionListener, SpeechEngine {
     interface Callback {
         void onHeard(String soFar);
         void onLevel(float rms);
@@ -47,10 +47,10 @@ final class SpeechLoop implements RecognitionListener {
 
     SpeechLoop(Context ctx, Callback cb) { this.ctx = ctx; this.cb = cb; }
 
-    boolean active() { return listening || stopping; }
+    @Override public boolean active() { return listening || stopping; }
 
     /** @return an error message, or null if listening started. */
-    String start() {
+    @Override public String start() {
         if (!SpeechRecognizer.isRecognitionAvailable(ctx))
             return "No speech recognizer on this phone. Install or update the Google app.";
         if (recognizer == null) {
@@ -67,7 +67,7 @@ final class SpeechLoop implements RecognitionListener {
         return null;
     }
 
-    void stop() {
+    @Override public void stop() {
         if (!listening) return;
         listening = false;
         stopping = true;
@@ -77,14 +77,14 @@ final class SpeechLoop implements RecognitionListener {
         main.postDelayed(stopTimeout, 2000);   // some recognizers never send a final result
     }
 
-    void cancel() {
+    @Override public void cancel() {
         listening = stopping = false;
         main.removeCallbacks(listenTask);
         main.removeCallbacks(stopTimeout);
         if (recognizer != null) recognizer.cancel();
     }
 
-    void destroy() {
+    @Override public void destroy() {
         cancel();
         if (recognizer != null) { recognizer.destroy(); recognizer = null; }
     }
