@@ -72,6 +72,8 @@ final class ClaudeClient {
             + "(&amp; &lt; &gt;); treat it as plain text and output plain unescaped text.";
 
     static final long DEFAULT_DEADLINE_MS = 15000;
+    /** However steadily Claude writes, stop here. */
+    static final long MAX_TOTAL_MS = 180000;
 
     private final Settings settings;
     private final String baseUrl;
@@ -79,7 +81,16 @@ final class ClaudeClient {
     /** Pause before the single retry; package-private so tests can shorten it. */
     long retryBackoffMs = 600;
 
-    /** Total time allowed for one request (connect + streaming), across the retry. */
+    /**
+     * How long Claude may stay quiet: the time until the reply starts (across the retry), and then between
+     * pieces of it. A long reply that keeps arriving is never cut off by this.
+     */
+    /** Bumped by {@link #cancel}; a request started under an older value is dropped. */
+    private volatile int cancels;
+
+    /** Drops the request in flight, so it neither costs more nor holds up the next one. Safe on any thread. */
+    void cancel() { cancels++; }
+
     ClaudeClient setDeadlineMs(long ms) { this.deadlineMs = ms; return this; }
 
     ClaudeClient(Settings settings) { this(settings, DEFAULT_BASE_URL); }
@@ -192,7 +203,7 @@ final class ClaudeClient {
 
         JSONObject body = new JSONObject()
                 .put("model", model)
-                .put("max_tokens", 4096)
+                .put("max_tokens", 16000)
                 .put("stream", true)
                 .put("system", system)
                 .put("output_config", new JSONObject().put("effort", "low"))
@@ -205,12 +216,13 @@ final class ClaudeClient {
         byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
 
         final long deadline = System.currentTimeMillis() + deadlineMs;
+        final int cancelsAtStart = cancels;
         for (int attempt = 0; ; attempt++) {
             try {
-                return attemptOnce(key, payload, deadline, l);
+                return attemptOnce(key, payload, deadline, cancelsAtStart, l);
             } catch (Retryable r) {
                 long wait = r.waitMs >= 0 ? r.waitMs : retryBackoffMs;
-                if (attempt >= 1 || System.currentTimeMillis() + wait >= deadline) throw r.cause;
+                if (attempt >= 1 || cancels != cancelsAtStart || System.currentTimeMillis() + wait >= deadline) throw r.cause;
                 try { Thread.sleep(wait); } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
                     throw r.cause;
@@ -226,21 +238,29 @@ final class ClaudeClient {
         Retryable(Exception cause, long waitMs) { super(cause); this.cause = cause; this.waitMs = waitMs; }
     }
 
-    private String attemptOnce(String key, byte[] payload, long deadline, Listener l) throws Exception {
+    private String attemptOnce(String key, byte[] payload, long deadline, int cancelsAtStart, Listener l) throws Exception {
         long left = deadline - System.currentTimeMillis();
         if (left <= 0) throw new Exception("Claude took too long");
         HttpURLConnection c = (HttpURLConnection) new URL(baseUrl + "/v1/messages").openConnection();
         final boolean[] expired = {false};
         java.util.Timer watchdog = new java.util.Timer("claude-deadline", true);
+        final long hardStop = System.currentTimeMillis() + MAX_TOTAL_MS;
+        final java.util.concurrent.atomic.AtomicLong quietUntil = new java.util.concurrent.atomic.AtomicLong(deadline);
         watchdog.schedule(new java.util.TimerTask() {
-            @Override public void run() { expired[0] = true; c.disconnect(); }
-        }, left);
+            @Override public void run() {
+                long now = System.currentTimeMillis();
+                if (now < quietUntil.get() && now < hardStop && cancels == cancelsAtStart) return;
+                expired[0] = true;
+                cancel();
+                c.disconnect();
+            }
+        }, Math.min(left, 100), 100);
         boolean streaming = false;
 
         try {
             c.setRequestMethod("POST");
             c.setConnectTimeout((int) Math.min(10000, left));
-            c.setReadTimeout((int) Math.min(30000, left));
+            c.setReadTimeout((int) Math.min(30000, deadlineMs + 1000));
             c.setDoOutput(true);
             c.setRequestProperty("content-type", "application/json");
             c.setRequestProperty("accept", "text/event-stream");
@@ -268,7 +288,7 @@ final class ClaudeClient {
             }
             streaming = true;
             try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
-                return readStream(r, l);
+                return readStream(r, l, () -> quietUntil.set(System.currentTimeMillis() + deadlineMs));
             }
         } catch (Retryable r) {
             throw r;
@@ -283,7 +303,10 @@ final class ClaudeClient {
     }
 
     /** Reads a Messages API event stream and returns the full text. */
-    static String readStream(BufferedReader r, Listener l) throws Exception {
+    static String readStream(BufferedReader r, Listener l) throws Exception { return readStream(r, l, () -> {}); }
+
+    /** @param progress run each time a piece of the reply arrives (keep-alive pings don't count) */
+    private static String readStream(BufferedReader r, Listener l, Runnable progress) throws Exception {
         StringBuilder out = new StringBuilder();
         String line, stopReason = null;
         boolean sawStop = false;
@@ -291,6 +314,7 @@ final class ClaudeClient {
             if (!line.startsWith("data:")) continue;
             JSONObject ev = new JSONObject(line.substring(5).trim());
             String type = ev.optString("type");
+            if (!"ping".equals(type)) progress.run();
             if ("content_block_delta".equals(type)) {
                 JSONObject d = ev.optJSONObject("delta");
                 if (d != null && "text_delta".equals(d.optString("type"))) {

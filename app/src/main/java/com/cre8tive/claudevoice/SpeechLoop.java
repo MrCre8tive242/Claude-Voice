@@ -18,6 +18,8 @@ import java.util.ArrayList;
  */
 final class SpeechLoop implements RecognitionListener, SpeechEngine {
     interface Callback {
+        /** The microphone is open: from now on words are heard. */
+        default void onReady() {}
         void onHeard(String soFar);
         void onLevel(float rms);
         /** Called once with everything that was said (may be empty). */
@@ -33,8 +35,8 @@ final class SpeechLoop implements RecognitionListener, SpeechEngine {
     private SpeechRecognizer recognizer;
 
     private boolean listening, stopping;
-    private final StringBuilder transcript = new StringBuilder();
-    private String partial = "";
+    private boolean readySent;
+    private final Transcript transcript = new Transcript();
     private int silentRounds;
     /** True while the current round is a segmented session (API 33+). */
     private boolean segmentedRound;
@@ -49,16 +51,19 @@ final class SpeechLoop implements RecognitionListener, SpeechEngine {
 
     @Override public boolean active() { return listening || stopping; }
 
+    @Override public void prepare() {
+        if (recognizer != null || !SpeechRecognizer.isRecognitionAvailable(ctx)) return;
+        recognizer = SpeechRecognizer.createSpeechRecognizer(ctx);
+        recognizer.setRecognitionListener(this);
+    }
+
     /** @return an error message, or null if listening started. */
     @Override public String start() {
         if (!SpeechRecognizer.isRecognitionAvailable(ctx))
             return "No speech recognizer on this phone. Install or update the Google app.";
-        if (recognizer == null) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(ctx);
-            recognizer.setRecognitionListener(this);
-        }
-        transcript.setLength(0);
-        partial = "";
+        prepare();
+        transcript.clear();
+        readySent = false;
         silentRounds = 0;
         segmentedBroken = false;
         listening = true;
@@ -121,28 +126,16 @@ final class SpeechLoop implements RecognitionListener, SpeechEngine {
         listening = stopping = false;
         main.removeCallbacks(listenTask);
         main.removeCallbacks(stopTimeout);
-        commitPartial();
         if (recognizer != null) recognizer.cancel();
-        cb.onDone(transcript.toString().trim());
-    }
-
-    /** Moves any in-progress words into the transcript so a restart can't overwrite them. */
-    private void commitPartial() {
-        if (!partial.isEmpty()) append(partial);
-        partial = "";
-    }
-
-    private void append(String s) {
-        if (transcript.length() > 0) transcript.append(' ');
-        transcript.append(s);
+        cb.onDone(transcript.text());
     }
 
     @Override public void onPartialResults(Bundle b) {
         String p = best(b);
         if (p == null || p.isEmpty() || !active()) return;
-        partial = p;
+        transcript.partial(p);
         silentRounds = 0;
-        cb.onHeard(transcript.length() == 0 ? p : transcript + " " + p);
+        cb.onHeard(transcript.text());
     }
 
     @Override public void onResults(Bundle b) {
@@ -150,9 +143,8 @@ final class SpeechLoop implements RecognitionListener, SpeechEngine {
         String r = best(b);
         // In a segmented session the words already arrived as segments.
         boolean dup = segmentedRound && segmentsThisRound > 0;
-        if (!dup && r != null && !r.isEmpty()) { append(r); silentRounds = 0; cb.onHeard(transcript.toString()); }
-        else if (dup) commitPartial();
-        partial = "";
+        transcript.result(dup ? null : r);
+        if (!dup && r != null && !r.isEmpty()) { silentRounds = 0; cb.onHeard(transcript.text()); }
         if (listening) main.postDelayed(listenTask, segmentedRound ? 0 : 60);
         else finish();
     }
@@ -161,15 +153,15 @@ final class SpeechLoop implements RecognitionListener, SpeechEngine {
     @Override public void onSegmentResults(Bundle b) {
         if (!active()) return;
         String r = best(b);
-        partial = "";
         segmentsThisRound++;
-        if (r != null && !r.isEmpty()) { append(r); silentRounds = 0; cb.onHeard(transcript.toString()); }
+        transcript.result(r);
+        if (r != null && !r.isEmpty()) { silentRounds = 0; cb.onHeard(transcript.text()); }
     }
 
     /** API 33+: the segmented session is over (we stopped it, or it ended on its own). */
     @Override public void onEndOfSegmentedSession() {
         if (!active()) return;
-        commitPartial();
+        transcript.commitPartial();
         if (stopping) { finish(); return; }
         if (segmentsThisRound == 0 && ++silentRounds >= MAX_SILENT_ROUNDS) { finish(); return; }
         main.postDelayed(listenTask, 60);
@@ -181,18 +173,18 @@ final class SpeechLoop implements RecognitionListener, SpeechEngine {
         if (stopping) { finish(); return; }
         boolean quiet = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
         boolean busy = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY;
-        if (segmentedRound && !quiet && !busy && transcript.length() == 0 && partial.isEmpty()) {
+        if (segmentedRound && !quiet && !busy && transcript.isEmpty()) {
             // Segmented sessions aren't supported here: fall back to the restart loop.
             segmentedBroken = true;
             main.postDelayed(listenTask, 100);
             return;
         }
         if (listening && (quiet || busy) && ++silentRounds < MAX_SILENT_ROUNDS) {
-            commitPartial();   // keep the words from this round before the next one starts
+            transcript.commitPartial();   // keep the words from this round before the next one starts
             main.postDelayed(listenTask, busy ? 300 : 60);
             return;
         }
-        if (transcript.length() > 0 || !partial.isEmpty() || quiet) { finish(); return; }
+        if (!transcript.isEmpty() || quiet) { finish(); return; }
         cancel();
         cb.onFailed(describe(error));
     }
@@ -215,7 +207,11 @@ final class SpeechLoop implements RecognitionListener, SpeechEngine {
     }
 
     @Override public void onRmsChanged(float rms) { if (listening) cb.onLevel(rms); }
-    @Override public void onReadyForSpeech(Bundle b) {}
+    @Override public void onReadyForSpeech(Bundle b) {
+        if (!listening || readySent) return;   // only the first round: later ones are restarts after a pause
+        readySent = true;
+        cb.onReady();
+    }
     @Override public void onBeginningOfSpeech() {}
     @Override public void onBufferReceived(byte[] buffer) {}
     @Override public void onEndOfSpeech() {}

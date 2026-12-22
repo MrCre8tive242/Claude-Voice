@@ -6,6 +6,11 @@
 
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <!-- Lets "Recent dictations" show an app's name instead of its package name. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application
@@ -23,6 +28,7 @@
         </activity>
 
         <activity android:name=".LearnedActivity" android:exported="false" />
+        <activity android:name=".RecentActivity" android:exported="false" />
 
         <service android:name=".VoiceImeService" android:exported="true"
             android:label="@string/ime_name"

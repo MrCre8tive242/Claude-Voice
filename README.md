@@ -12,13 +12,16 @@ A floating mic bubble appears in any text box. Hold it, talk, and let go. Claude
 - **Keyboard (backup)**: for apps that block the bubble.
 
 **Bubble vs keyboard**
-- **Bubble only**: live transcript chip while you talk, streamed text typed as Claude writes it, an **Undo** chip after a cleanup, tap the bubble while it is processing to cancel, and a way to hide the bubble in apps where you don't want it.
+- **Bubble only**: live transcript chip while you talk, Claude's text shown on the chip as it is written, an **Undo** chip after a cleanup, tap the bubble while it is processing to skip Claude and type your raw words, and a way to hide the bubble in apps where you don't want it.
 - **Both**: speech language, fewer restart beeps on Android 13 and newer, and no lost words when the keyboard hides while you are talking.
 - **Keyboard only**: the ⌫ and punctuation keys, and "start listening when the keyboard opens".
 
 **Extras**
 - **Edit mode**: select some text, tap the mic, and say what to change ("make this more polite", "translate to Spanish").
-- **AI button**: turns cleanup off so the raw words are typed.
+- **Discard**: throw a dictation away before it is typed. Holding the bubble: slide your finger off it, then let go. Tapped: use **Discard** on the chip. Keyboard: ✕ (the AI key while you talk).
+- **Recent dictations**: the last 50, in the app, so you can copy anything that went missing.
+- **Buzz = talk now**: the buzz comes when the microphone is really open.
+- **AI on/off**: turns cleanup off so the raw words are typed. It is in the app, on the bubble's chip while you talk (after a tap), and on the keyboard. When words are typed without cleanup, the app says why.
 - **Your style and spelling list**: you set these in the app.
 - **Live typing**: Claude's text appears in the field as it is written, instead of after a wait.
 - **Undo**: after a cleanup, tap the status line to get your exact words back.
@@ -63,10 +66,11 @@ Claude Voice can learn how you talk and write. It is on by default and can be sw
 5. Optional backup: in any app, switch keyboards (with the 🌐 key or the keyboard icon in the nav bar) to **Claude Voice Keyboard**.
 
 ## Privacy
+- **Recent dictations** (on by default) are kept only on the phone, never sent anywhere, and never include discarded dictations or password, number and phone fields. Turn it off or clear it in **Recent dictations**.
 - Your spoken words are turned into text (on the phone with Whisper, or by Android's recognizer, which uses Google online), then the text is sent to Claude (Anthropic) using your own API key.
 - With **Send context to Claude** on (the default), Claude also gets the app's name and up to 300 characters before the cursor, so the text fits what you are writing. Turn it off in the app to send only your words.
 - Password, number and phone fields are never sent to Claude.
-- With **Learning** on (the default), Claude also gets your learned words, learned "heard -> meant" fixes and up to 5 of your recent messages as examples of how you write. Turn Learning off, or delete items, in **What I've learned**.
+- With **Learning** on (the default), the app watches a text box for about a minute after typing into it, to learn from your fixes. Claude also gets your learned words, learned "heard -> meant" fixes and up to 5 of your recent messages as examples of how you write, from the app you are in first and then from other apps. Turn Learning off, or delete items, in **What I've learned**.
 - Your API key stays on the phone and is only sent to `api.anthropic.com`.
 
 ## Cost

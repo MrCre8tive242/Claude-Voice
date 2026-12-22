@@ -30,6 +30,14 @@ final class SpeechRouter implements SpeechEngine, WhisperLoop.Unavailable {
 
     @Override public boolean active() { return current != null && current.active(); }
 
+    @Override public void prepare() {
+        if (active()) return;
+        if (WhisperSupport.ENGINE_WHISPER.equals(new Prefs(ctx).speechEngine())) {
+            if (whisper == null) whisper = new WhisperLoop(ctx, cb, this);
+            whisper.prepare();
+        } else google.prepare();
+    }
+
     @Override public String start() {
         userStopped = false;
         if (current != null && current.active()) current.cancel();

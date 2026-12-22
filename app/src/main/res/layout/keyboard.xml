@@ -5,7 +5,7 @@
 
     <TextView android:id="@+id/status" android:layout_width="match_parent"
         android:layout_height="wrap_content" android:minHeight="44dp" android:maxLines="3"
-        android:ellipsize="start" android:gravity="center" android:textColor="#EDEDED"
+        android:gravity="center" android:textColor="#EDEDED"
         android:textSize="15sp" android:text="Tap the mic and talk" />
 
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"

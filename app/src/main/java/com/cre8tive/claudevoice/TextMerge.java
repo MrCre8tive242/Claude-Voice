@@ -45,6 +45,23 @@ final class TextMerge {
         return "…" + cut;
     }
 
+    /** The longest end of s that {@code fits}, cut at a word and marked with "…", so the newest words always show. */
+    static String fitTail(String s, java.util.function.Predicate<String> fits) {
+        if (s == null) return "";
+        String t = s.trim();
+        if (fits.test(t)) return t;
+        int lo = 0, hi = t.length();   // cutting hi characters fits, cutting lo does not
+        while (hi - lo > 1) {
+            int mid = (lo + hi) >>> 1;
+            if (fits.test("…" + t.substring(mid))) hi = mid; else lo = mid;
+        }
+        String cut = t.substring(hi);
+        int sp = cut.indexOf(' ');
+        boolean midWord = hi > 0 && hi < t.length() && t.charAt(hi - 1) != ' ' && t.charAt(hi) != ' ';
+        if (midWord && sp > 0 && sp < cut.length() - 1) cut = cut.substring(sp + 1);
+        return "…" + cut.trim();
+    }
+
     /**
      * The real text of a box. Some apps (WhatsApp, for one) report their grey placeholder,
      * like "Message", as the box's text, so treat text equal to the hint as empty.
