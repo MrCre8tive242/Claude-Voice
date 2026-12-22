@@ -27,7 +27,7 @@ public class SettingsActivity extends Activity {
     private EditText apiKey, style, dictionary;
     private RadioGroup modelGroup;
     private Button btnPermission;
-    private CheckBox autoStart, sendContext;
+    private CheckBox autoStart, sendContext, aiOn;
     private boolean engineWasAuto;
     private Spinner languageSpinner, engineSpinner;
     private RadioGroup whisperGroup;
@@ -53,6 +53,8 @@ public class SettingsActivity extends Activity {
         btnPermission = findViewById(R.id.btnPermission);
         autoStart = findViewById(R.id.autoStart);
         autoStart.setChecked(prefs.autoStart());
+        aiOn = findViewById(R.id.aiOn);
+        aiOn.setOnClickListener(v -> prefs.setAiOn(aiOn.isChecked()));   // saved at once: the bubble and keyboard change it too
         sendContext = findViewById(R.id.sendContext);
         sendContext.setChecked(prefs.sendContext());
         languageSpinner = findViewById(R.id.language);
@@ -77,6 +79,7 @@ public class SettingsActivity extends Activity {
         findViewById(R.id.btnAppInfo).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:" + getPackageName()))));
         findViewById(R.id.btnLearned).setOnClickListener(v -> startActivity(new Intent(this, LearnedActivity.class)));
+        findViewById(R.id.btnRecent).setOnClickListener(v -> startActivity(new Intent(this, RecentActivity.class)));
         findViewById(R.id.btnPick).setOnClickListener(v ->
                 ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker());
         findViewById(R.id.btnSave).setOnClickListener(v -> { save(); Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show(); });
@@ -168,6 +171,7 @@ public class SettingsActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        aiOn.setChecked(prefs.aiOn());
         refreshWhisper();
         boolean granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         btnPermission.setText(granted ? "Microphone allowed ✓" : "Allow microphone");

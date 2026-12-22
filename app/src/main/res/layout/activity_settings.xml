@@ -25,6 +25,11 @@
     <EditText android:id="@+id/apiKey" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:hint="sk-ant-..." android:inputType="textPassword" android:singleLine="true" />
 
+    <CheckBox android:id="@+id/aiOn" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="10dp" android:text="Clean up my words with Claude" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="13sp"
+        android:text="Off types exactly what you say and sends nothing to Claude." />
+
     <TextView style="@style/Label" android:text="Model" />
     <RadioGroup android:id="@+id/modelGroup" android:layout_width="match_parent" android:layout_height="wrap_content">
         <RadioButton android:id="@+id/modelHaiku" android:layout_width="wrap_content" android:layout_height="wrap_content"
@@ -72,12 +77,17 @@
     <CheckBox android:id="@+id/sendContext" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="10dp" android:text="Send context to Claude" />
     <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="13sp"
-        android:text="Claude always gets what you say. With this on it also gets the app's name and up to 300 characters before the cursor. Password, number and phone fields are never sent." />
+        android:text="When cleanup is on, Claude always gets what you say and any text you select to change. With this on it also gets the app's name and up to 300 characters before the cursor. Password, number and phone fields are never sent to Claude." />
 
     <Button android:id="@+id/btnLearned" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="10dp" android:text="What I've learned (and Learning on/off)" />
     <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="13sp"
-        android:text="Learns from your fixes and recent messages, stored only on this phone; recent examples are sent to Claude with each request." />
+        android:text="After typing, the app watches that text box for about a minute to learn from your fixes. What it learns is stored on this phone. Learned words and up to 5 recent messages, which can come from other apps, are sent to Claude with each request." />
+
+    <Button android:id="@+id/btnRecent" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="10dp" android:text="Recent dictations" />
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="13sp"
+        android:text="Your last 50 dictations, kept only on this phone, so you can copy anything that went missing." />
 
     <Button android:id="@+id/btnSave" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="12dp" android:text="Save" />
@@ -91,6 +101,6 @@
 
     <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp"
         android:textSize="13sp"
-        android:text="Bubble: hold it and talk, let go to finish (or tap to start, tap to stop). Drag it to move it. Tips: tap the mic, talk as long as you like, tap again to finish. Select some text first, then speak an instruction (like “make this more polite”) to rewrite it. The AI button turns cleanup off (raw text). After a cleanup, tap the status line to undo it and get your exact words back. Your key stays on this phone and is only sent to Anthropic." />
+        android:text="Bubble: hold it and talk, let go to finish (or tap to start, tap to stop). Start talking when it buzzes. To throw a dictation away, slide your finger off the bubble before letting go, or tap Discard. Drag the bubble to move it. Tips: tap the mic, talk as long as you like, tap again to finish. Select some text first, then speak an instruction (like “make this more polite”) to rewrite it. On the keyboard, the AI button turns cleanup off (raw text) and becomes ✕ (discard) while you talk. After a cleanup, tap the status line to undo it and get your exact words back. Your key stays on this phone and is only sent to Anthropic." />
 </LinearLayout>
 </ScrollView>

@@ -119,4 +119,11 @@ public class TextMergeTest {
         TextMerge m = TextMerge.apply(TextMerge.realText("Message", null, false, null), -1, -1, "Hi there", true);
         assertEquals("Hi there", m.text);
     }
+
+    @Test public void fitTailKeepsTheNewestWords() {
+        assertEquals("short", TextMerge.fitTail(" short ", x -> x.length() <= 20));
+        String r = TextMerge.fitTail("move the pickup to Friday if that works for you and the team", x -> x.length() <= 20);
+        assertTrue(r, r.startsWith("…") && r.endsWith("and the team") && r.length() <= 20);
+        assertEquals("", TextMerge.fitTail(null, x -> true));
+    }
 }

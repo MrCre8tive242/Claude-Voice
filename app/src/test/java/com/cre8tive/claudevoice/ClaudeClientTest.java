@@ -34,7 +34,7 @@ public class ClaudeClientTest {
 
     /** One scripted response; when the queue is empty the status/reply fields are used. */
     private static final class Resp {
-        int status = 200; String body = ""; String retryAfter; boolean drop; long stallMs;
+        int status = 200; String body = ""; String retryAfter; boolean drop; long stallMs; long perEventMs;
     }
     private final ConcurrentLinkedQueue<Resp> script = new ConcurrentLinkedQueue<>();
 
@@ -123,7 +123,13 @@ public class ClaudeClientTest {
                 + "content-length: " + (out.length + (r.stallMs > 0 ? 1000 : 0)) + "\r\nconnection: close\r\n\r\n";
         OutputStream os = sock.getOutputStream();
         os.write(headers.getBytes(StandardCharsets.UTF_8));
-        os.write(out);
+        if (r.perEventMs > 0) {
+            for (String ev : r.body.split("(?<=\n\n)")) {
+                os.write(ev.getBytes(StandardCharsets.UTF_8));
+                os.flush();
+                Thread.sleep(r.perEventMs);
+            }
+        } else os.write(out);
         os.flush();
         if (r.stallMs > 0) Thread.sleep(r.stallMs); // promised more bytes than we send
     }
@@ -276,6 +282,41 @@ public class ClaudeClientTest {
         expectError("too long", () -> c.cleanUp("x", "", "", null));
         assertTrue(System.currentTimeMillis() - t0 < 3000);
         assertEquals(1, requests.get());
+    }
+
+    @Test public void longReplyThatKeepsArrivingIsNotCutOff() throws Exception {
+        Resp slow = resp(200, sse(START, delta("one "), delta("two "), delta("three "), delta("four "), delta("five "),
+                delta("six "), delta("seven"), end("end_turn"), STOP));
+        slow.perEventMs = 200;   // about 2 s in all, well past the 700 ms limit
+        script.add(slow);
+        ClaudeClient c = new ClaudeClient(new FakeSettings(), base).setDeadlineMs(700);
+        assertEquals("one two three four five six seven", c.cleanUp("x", "", "", null));
+    }
+
+    @Test public void cancelledRequestEndsAtOnceAndTheNextOneWorks() throws Exception {
+        Resp slow = resp(200, sse(START, delta("a"), delta("b"), delta("c"), delta("d"), delta("e"), delta("f"), end("end_turn"), STOP));
+        slow.perEventMs = 400;
+        script.add(slow);
+        ClaudeClient c = new ClaudeClient(new FakeSettings(), base);
+        new Thread(() -> { try { Thread.sleep(500); } catch (InterruptedException ignored) {} c.cancel(); }).start();
+        long t0 = System.currentTimeMillis();
+        try { c.cleanUp("x", "", "", null); fail("expected the request to be dropped"); } catch (Exception expected) {}
+        assertTrue(System.currentTimeMillis() - t0 < 2500);
+        reply = sse(START, delta("Next."), end("end_turn"), STOP);
+        assertEquals("Next.", c.cleanUp("y", "", "", null));
+    }
+
+    @Test public void keepAlivePingsDoNotCountAsProgress() throws Exception {
+        String[] ev = new String[20];
+        java.util.Arrays.fill(ev, "{\"type\":\"ping\"}");
+        ev[0] = START; ev[1] = delta("Start");
+        Resp pings = resp(200, sse(ev));
+        pings.perEventMs = 200;
+        script.add(pings);
+        ClaudeClient c = new ClaudeClient(new FakeSettings(), base).setDeadlineMs(700);
+        long t0 = System.currentTimeMillis();
+        expectError("too long", () -> c.cleanUp("x", "", "", null));
+        assertTrue(System.currentTimeMillis() - t0 < 3000);
     }
 
     @Test public void tagContentCannotCloseTags() throws Exception {

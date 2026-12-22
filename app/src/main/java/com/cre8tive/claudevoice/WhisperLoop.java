@@ -69,6 +69,17 @@ final class WhisperLoop implements SpeechEngine {
 
     @Override public boolean active() { return live; }
 
+    /** Loads the model as soon as the user touches the mic, so it is ready when they talk. */
+    @Override public void prepare() {
+        if (live || !WhisperNative.available()) return;
+        File model = new Prefs(ctx).whisperModelFile();
+        if (model == null) return;
+        synchronized (lock) { modelPath = model.getAbsolutePath(); }
+        final int mySession = session;
+        worker.execute(() -> { lastUse = System.currentTimeMillis(); ensureLoaded(mySession); });
+        scheduleUnload();
+    }
+
     @Override public String start() {
         unavailableFlag = false;
         if (live) cancel();
@@ -136,6 +147,7 @@ final class WhisperLoop implements SpeechEngine {
         recording = false;
         live = false;
         main.removeCallbacksAndMessages(null);
+        scheduleUnload();   // a discarded dictation must not keep the model in memory
     }
 
     @Override public void destroy() {
@@ -150,11 +162,15 @@ final class WhisperLoop implements SpeechEngine {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
         short[] buf = new short[WhisperSupport.SAMPLE_RATE / 20];   // 50 ms
         long lastCheck = 0;
-        boolean micError = false;
+        boolean micError = false, ready = false;
         while (recording && mySession == session) {
             int n = rec.read(buf, 0, buf.length);
             if (n < 0) { micError = true; break; }
             if (n == 0) continue;
+            if (!ready) {   // sound is really coming in now
+                ready = true;
+                main.post(() -> { if (mySession == session && live) cb.onReady(); });
+            }
             int total;
             synchronized (lock) {
                 if (len + n > pcm.length) pcm = Arrays.copyOf(pcm, Math.min(Math.max(pcm.length * 2, len + n), WhisperSupport.MAX_SAMPLES + buf.length));
@@ -279,10 +295,11 @@ final class WhisperLoop implements SpeechEngine {
             if (live) return;
             try {
                 worker.execute(() -> {
-                    if (handle != 0 && System.currentTimeMillis() - lastUse >= KEEP_LOADED_MS - 1000) {
+                    if (handle == 0) return;
+                    if (System.currentTimeMillis() - lastUse >= KEEP_LOADED_MS - 1000) {
                         WhisperNative.free(handle);
                         handle = 0;
-                    }
+                    } else main.post(this::scheduleUnload);   // used since: check again later
                 });
             } catch (RuntimeException ignored) {}   // already shut down
         }, KEEP_LOADED_MS);

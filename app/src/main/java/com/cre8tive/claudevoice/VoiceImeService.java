@@ -42,13 +42,19 @@ public class VoiceImeService extends InputMethodService {
     private Prefs prefs;
     private ClaudeClient claude;
     private SpeechEngine speech;
-    private boolean destroyed, userStopped;
+    private boolean destroyed, userStopped, sensitiveAtStart;
     private String dictationField = "";
     /** Bumped whenever the target field may have changed. */
     private int inputGeneration;
 
     private State state = State.IDLE;
-    private String selectionAtStart = "";
+    private String selectionAtStart = "", appAtStart = "";
+    /** Bumped when a dictation is discarded, so a late reply is ignored. */
+    private volatile int gen;
+    /** Claude's text is in the field as composing text right now. */
+    private boolean streamed;
+    /** This dictation in the "Recent dictations" list, or 0. */
+    private long historyId;
 
     // Undo: the text we last typed, and what to put back instead.
     private String undoInserted, undoOriginal;
@@ -85,7 +91,11 @@ public class VoiceImeService extends InputMethodService {
         mode = v.findViewById(R.id.btnMode);
 
         mic.setOnClickListener(x -> { x.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); onMicTap(); });
-        mode.setOnClickListener(x -> { prefs.setAiOn(!prefs.aiOn()); refreshMode(); });
+        mode.setOnClickListener(x -> {
+            if (state != State.IDLE) { discard(); return; }
+            prefs.setAiOn(!prefs.aiOn());
+            refreshMode();
+        });
         status.setOnClickListener(x -> undo());
         v.findViewById(R.id.btnSwitch).setOnClickListener(x -> switchKeyboard());
         v.findViewById(R.id.btnSpace).setOnClickListener(x -> type(" "));
@@ -170,8 +180,13 @@ public class VoiceImeService extends InputMethodService {
     // ---- mic / speech ----
 
     private final SpeechLoop.Callback speechCb = new SpeechLoop.Callback() {
+        @Override public void onReady() {
+            if (destroyed || state != State.LISTENING) return;
+            if (mic != null) mic.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            setStatus(selectionAtStart.isEmpty() || !useAi() ? "Listening… tap to finish" : "Say how to change the selected text…");
+        }
         @Override public void onHeard(String soFar) {
-            if (!destroyed && (state == State.LISTENING || state == State.STOPPING)) setStatus(soFar);
+            if (!destroyed && (state == State.LISTENING || state == State.STOPPING)) setStatus(isSensitiveField() ? "Listening… tap to finish" : soFar);
         }
         @Override public void onLevel(float rms) {}
         @Override public void onDone(String transcript) {
@@ -203,9 +218,13 @@ public class VoiceImeService extends InputMethodService {
         String err = speech.start();
         if (err != null) { setStatus(err); return; }
         dictationField = fieldKey();
+        sensitiveAtStart = isSensitiveField();
+        EditorInfo ei = getCurrentInputEditorInfo();
+        appAtStart = ei == null || ei.packageName == null ? "" : ei.packageName;
         userStopped = false;
+        historyId = 0;
         setState(State.LISTENING);
-        setStatus(selectionAtStart.isEmpty() ? "Listening… tap to finish" : "Say how to change the selected text…");
+        setStatus("Starting…");   // onReady says when to talk
         // Open the connection to Claude while the user is still talking.
         if (useAi()) worker.execute(claude::warmUp);
     }
@@ -217,10 +236,22 @@ public class VoiceImeService extends InputMethodService {
         speech.stop();
     }
 
-    private void cancelListening(String message) {
+    /** Throws the current dictation away: nothing is typed, copied or kept. */
+    private void discard() {
+        if (state == State.IDLE) return;
         speech.cancel();
+        gen++;
+        claude.cancel();
+        InputConnection ic = getCurrentInputConnection();
+        if (streamed && ic != null && dictationField.equals(fieldKey())) {   // take back what was already shown
+            ic.setComposingText(selectionAtStart, 1);
+            ic.finishComposingText();
+        }
+        streamed = false;
+        if (historyId != 0) prefs.history().delete(historyId);
+        historyId = 0;
         setState(State.IDLE);
-        setStatus(message);
+        setStatus(selectionAtStart.isEmpty() ? "Discarded" : "Discarded, your text was left unchanged");
     }
 
     private void finishDictation(String rawText) {
@@ -235,6 +266,10 @@ public class VoiceImeService extends InputMethodService {
         final String selection = selectionAtStart;
         final String field = dictationField;
         final InputConnection ic0 = getCurrentInputConnection();
+        final String pkg = appAtStart;
+        // Saved first, so nothing said is lost. Never from password, number or phone fields.
+        historyId = sensitiveAtStart ? 0 : prefs.history().add(pkg, raw);
+        final long myHistory = historyId;
 
         // Keyboard closed or the user moved elsewhere while we were finishing.
         if (ic0 == null || !field.equals(fieldKey())) {
@@ -252,28 +287,30 @@ public class VoiceImeService extends InputMethodService {
             ic0.commitText(prefix + raw, 1);
             setStatus(isPasswordField() ? "Typed as spoken (password field, AI skipped)"
                     : isSensitiveField() ? "Typed as spoken (number field, AI skipped)"
+                    : prefs.apiKey().isEmpty() ? "Typed as spoken: no API key. Add it in the Claude Voice app."
                     : "Typed as spoken (AI off)");
             return;
         }
 
         setState(State.PROCESSING);
         setStatus("Claude is cleaning it up…");
-        final EditorInfo ei = getCurrentInputEditorInfo();
         final boolean ctx = prefs.sendContext();
-        final String app = !ctx || ei == null || ei.packageName == null ? "" : ei.packageName;
+        final String app = ctx ? pkg : "";
         CharSequence b = ctx && selection.isEmpty() ? ic0.getTextBeforeCursor(300, 0) : null;
         final String before = b == null ? "" : b.toString();
-        final boolean[] streamed = {false};   // touched on the main thread only
+        final int myGen = ++gen;
+        streamed = false;
 
         // Show Claude's text in the field as it arrives.
         final ClaudeClient.Listener live = soFar -> main.post(() -> {
             InputConnection ic = getCurrentInputConnection();
-            if (destroyed || state != State.PROCESSING || ic == null || !field.equals(fieldKey())) return;
+            if (destroyed || myGen != gen || state != State.PROCESSING || ic == null || !field.equals(fieldKey())) return;
             ic.setComposingText(prefix + soFar, 1);
-            streamed[0] = true;
+            streamed = true;
         });
 
         worker.execute(() -> {
+            if (myGen != gen) return;   // discarded before it was sent
             String result = null, error = null;
             try {
                 result = selection.isEmpty() ? claude.cleanUp(raw, app, before, live) : claude.edit(selection, raw, app, live);
@@ -281,7 +318,11 @@ public class VoiceImeService extends InputMethodService {
                 error = e.getMessage() == null ? "Couldn't reach Claude" : e.getMessage();
             }
             final String res = result, err = error;
-            main.post(() -> { if (!destroyed) finishProcessing(field, prefix, raw, selection, res, err, streamed[0]); });
+            main.post(() -> {
+                if (destroyed || myGen != gen) return;   // discarded, or the service is gone
+                if (res != null) prefs.history().setText(myHistory, res);
+                finishProcessing(field, prefix, raw, selection, res, err, streamed);
+            });
         });
     }
 
@@ -469,7 +510,7 @@ public class VoiceImeService extends InputMethodService {
         cm.setPrimaryClip(ClipData.newPlainText("Claude Voice", text));
     }
 
-    private void setState(State s) { state = s; refreshMic(); }
+    private void setState(State s) { state = s; refreshMic(); refreshMode(); }
 
     private void refreshMic() {
         if (mic == null) return;
@@ -480,10 +521,22 @@ public class VoiceImeService extends InputMethodService {
 
     private void refreshMode() {
         if (mode == null) return;
+        if (state != State.IDLE) {   // while busy this key throws the dictation away
+            mode.setText("✕");
+            mode.setContentDescription("Discard this dictation");
+            mode.setAlpha(1f);
+            return;
+        }
         boolean on = prefs.aiOn();
+        mode.setContentDescription(on ? "AI cleanup is on" : "AI cleanup is off");
         mode.setText(on ? "AI ✓" : "AI ✗");
         mode.setAlpha(on ? 1f : 0.5f);
     }
 
-    private void setStatus(String s) { if (status != null) status.setText(s); }
+    /** Long text is cut at the start, so the newest words always show. */
+    private void setStatus(String s) {
+        if (status == null) return;
+        int width = status.getWidth() - status.getPaddingLeft() - status.getPaddingRight();
+        status.setText(BubbleStatusView.fit(status, s == null ? "" : s, width, 3));
+    }
 }

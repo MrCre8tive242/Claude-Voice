@@ -49,8 +49,9 @@ public class LearnedActivity extends Activity {
         sw.setPadding(0, dp(12), 0, dp(4));
         sw.setOnCheckedChangeListener((v, on) -> prefs.setLearning(on));
         root.addView(sw);
-        root.addView(text("Learns from your fixes and recent messages, stored only on this phone; recent examples are "
-                + "sent to Claude with each request. Never in password, number or phone fields.", 13, false));
+        root.addView(text("After typing, the app watches that text box for about a minute to learn from your fixes. What it learns is "
+                + "stored on this phone; learned words and up to 5 recent messages are sent to Claude with each request. "
+                + "Never in password, number or phone fields.", 13, false));
 
         List<LearningStore.Correction> fixes = store.corrections();
         root.addView(heading("Word fixes (" + fixes.size() + ")"));
@@ -64,7 +65,7 @@ public class LearnedActivity extends Activity {
 
         List<LearningStore.Example> ex = store.examples();
         root.addView(heading("Writing examples (" + ex.size() + ")"));
-        root.addView(text("Your recent messages. Up to 5 are sent to Claude so it can match how you write.", 13, false));
+        root.addView(text("Your recent messages. Up to 5 are sent to Claude so it can match how you write: from the app you are in first, then from other apps.", 13, false));
         if (ex.isEmpty()) root.addView(text("Nothing yet. Messages you dictate are saved here after you finish editing them.", 14, false));
         for (LearningStore.Example e : ex) {
             final LearningStore.Example example = e;

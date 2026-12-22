@@ -98,9 +98,25 @@ final class Prefs implements ClaudeClient.Settings {
         return WhisperSupport.chooseEngine(speechEnginePref(), whisperModelFile() != null, SpeechRouter.whisperBroken());
     }
 
-    int bubbleX(int def) { return sp.getInt("bubbleX", def); }
-    int bubbleY(int def) { return sp.getInt("bubbleY", def); }
-    void setBubblePosition(int x, int y) { sp.edit().putInt("bubbleX", x).putInt("bubbleY", y).apply(); }
+    // The bubble's place is kept separately for portrait and landscape.
+    int bubbleX(boolean landscape, int def) { return sp.getInt(landscape ? "bubbleXLand" : "bubbleX", def); }
+    int bubbleY(boolean landscape, int def) { return sp.getInt(landscape ? "bubbleYLand" : "bubbleY", def); }
+    void setBubblePosition(boolean landscape, int x, int y) {
+        sp.edit().putInt(landscape ? "bubbleXLand" : "bubbleX", x).putInt(landscape ? "bubbleYLand" : "bubbleY", y).apply();
+    }
+
+    // ---- recent dictations (stay on the phone) ----
+
+    boolean historyOn() { return sp.getBoolean("history", true); }
+    void setHistoryOn(boolean on) { sp.edit().putBoolean("history", on).apply(); }
+
+    HistoryStore history() {
+        final SharedPreferences h = appCtx.getSharedPreferences("history", Context.MODE_PRIVATE);
+        return new HistoryStore(new LearningStore.Storage() {
+            @Override public String load() { return h.getString("data", ""); }
+            @Override public void save(String json) { h.edit().putString("data", json).apply(); }
+        }, this::historyOn, System::currentTimeMillis);
+    }
 
     void setAiOn(boolean on) { sp.edit().putBoolean("aiOn", on).apply(); }
 
