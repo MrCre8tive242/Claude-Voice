@@ -1,0 +1,14 @@
+<resources>
+    <color name="bg">#FAF8F7</color>
+    <color name="card">#FFFFFF</color>
+    <color name="line">#DCD6D3</color>
+    <color name="ink">#1F1D1E</color>
+    <color name="mute">#625C5A</color>
+    <color name="link">#A3432A</color>
+    <color name="status_card">#232123</color>
+    <!-- The same in light and dark. -->
+    <color name="clay">#D97757</color>
+    <color name="on_clay">#1F1D1E</color>
+    <color name="on_status">#FFFFFF</color>
+    <color name="on_status_mute">#D3CBC8</color>
+</resources>

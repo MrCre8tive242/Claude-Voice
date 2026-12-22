@@ -2,10 +2,14 @@ package com.cre8tive.claudevoice;
 
 import android.Manifest;
 import android.accessibilityservice.AccessibilityService;
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Insets;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.os.Build;
@@ -24,28 +28,36 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
-import android.widget.ImageView;
+import android.view.accessibility.AccessibilityWindowInfo;
+import android.view.animation.DecelerateInterpolator;
 
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Floating mic bubble that appears whenever a text box is focused, in any app.
+ * Floating mic that appears whenever a text box is focused, in any app, and grows into a pill while you talk.
  * Hold it to talk and let go to finish, or tap once to start and again to stop.
- * Drag it to move it. Tap it while Claude is working to skip the cleanup and type your raw words.
- * To throw a dictation away, slide your finger off the bubble before letting go, or tap "Discard" on the chip.
- * A small status chip next to it shows what is heard, Claude's streamed text, and an "Undo" after typing.
- * Tap the "×" on the chip to hide the bubble in the current app until you switch apps.
+ * While holding: slide straight up to lock hands-free, slide away in any other direction to discard.
+ * Drag it to move it; it snaps to the nearest edge and stays clear of the keyboard. With the keyboard closed it
+ * shrinks to a sliver on the edge. Tap the spinner while Claude is working to skip the cleanup and type your raw words.
+ * {@link PillView} draws it; this class decides what it shows.
  */
-public class BubbleService extends AccessibilityService implements SpeechLoop.Callback {
+public class BubbleService extends AccessibilityService implements SpeechLoop.Callback, PillView.Host {
 
     private enum State { IDLE, LISTENING, FINISHING, PROCESSING }
 
-    private static final int COLOR_IDLE = 0xFFD97757, COLOR_LISTENING = 0xFFE5484D, COLOR_BUSY = 0xFF6E6E73;
-    private static final long HOLD_MS = 200, TAP_GRACE_MS = 300, DEADLINE_MS = 12000, UNDO_MS = 6000;
+    private static final long HOLD_MS = 200, TAP_GRACE_MS = 300, DEADLINE_MS = 12000;
+    /** A double tap on ✓ must not also skip Claude. */
+    private static final long SKIP_GRACE_MS = 600;
+    /** Our own typing can reach us as "text changed" events for a moment. */
+    private static final long UNDO_SETTLE_MS = 800;
+    /** The ✓ after typing turns back into a mic, to show that it is ready for more. */
+    private static final long TICK_MS = 1500;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newCachedThreadPool();
@@ -54,13 +66,9 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
     private ClaudeClient claude;
     private SpeechEngine speech;
     private WindowManager wm;
-    private ImageView bubble;
+    private PillView pill;
     private WindowManager.LayoutParams lp;
-    private BubbleStatusView chip;
-    private WindowManager.LayoutParams chipLp;
-    /** The chip is in the window manager. (isAttachedToWindow() only turns true a frame after adding.) */
-    private boolean chipShown;
-    private final Pulse pulse = new Pulse();
+    private boolean pillAdded;
     private volatile boolean destroyed;
 
     private State state = State.IDLE;
@@ -82,6 +90,12 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
     private AccessibilityNodeInfo undoNode;
     private int undoStart;
     private String undoCleaned = "", undoWith = "";
+    /** The whole text box once our typing has settled; any other text means the user went on. Null until then. */
+    private String undoBaseline;
+    private boolean undoWithKeyboard;
+    private final Runnable undoSettled = () -> {
+        if (!destroyed && undoNode != null && undoNode.refresh()) undoBaseline = currentText(undoNode);
+    };
 
     // learning: the text we typed is watched for a while, to learn from the user's fixes
     private static final long SETTLE_MS = 2000, WATCH_MS = 60000;
@@ -95,18 +109,39 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
     // snooze: hide the bubble for this app until the focused app changes
     private String snoozedPkg, currentPkg, hintPkg;
 
+    /** A message, or "Typed" with Undo. Shown on the pill while nothing is being dictated. */
+    private static final class Notice {
+        final String text, action;
+        final Runnable onAction;
+        final boolean closable, undo;
+        boolean tick;
+        Notice(String text, String action, Runnable onAction, boolean closable, boolean undo, boolean tick) {
+            this.text = text; this.action = action; this.onAction = onAction;
+            this.closable = closable; this.undo = undo; this.tick = tick;
+        }
+    }
+    private Notice notice;
+    private final Runnable tickEnd = () -> { if (!destroyed && notice != null && notice.tick) { notice.tick = false; render(); } };
+    private final Runnable noticeEnd = () -> { if (!destroyed) { notice = null; render(); } };
+
+    // where the pill is
+    private boolean onRight = true, boxFocused, keyboardOpen;
+    private int dotY, keyboardTop;
+    private ValueAnimator snap;
+
     // touch handling
     private float downRawX, downRawY;
     private int downX, downY;
-    private boolean dragging, holding, startedThisTouch, discardArmed;
-    private long holdStartedAt;
+    private boolean onDot, dragging, holding, startedThisTouch, discardArmed, lockedThisTouch, justLocked;
+    private long holdStartedAt, stoppedAt;
     private final Runnable holdStart = () -> {
         holding = true;
         holdStartedAt = SystemClock.uptimeMillis();
         startedThisTouch = startDictation();
+        if (!startedThisTouch) render();
     };
+    private final Runnable lockedHintEnd = () -> { justLocked = false; if (!destroyed && state == State.LISTENING) render(); };
     private final Runnable focusCheck = () -> { updateVisibility(); checkWatchFocus(); };
-    private final Runnable hideChipRunnable = this::hideChip;
     private final Runnable deadline = () -> {
         if (!destroyed && state == State.PROCESSING)
             abandon(pendSelection.isEmpty() ? "Claude is slow, so your words were typed as spoken" : "Claude is slow, so your text was left unchanged");
@@ -117,7 +152,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
         claude = new ClaudeClient(prefs);
         speech = new SpeechRouter(this, this);
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
-        createBubble();
+        createPill();
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
@@ -125,6 +160,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
         main.removeCallbacks(focusCheck);
         main.postDelayed(focusCheck, 120);
         if (watch != null && event.getEventType() == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) onWatchedTextChanged(event);
+        if (undoBaseline != null && event.getEventType() == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) checkUndoText();
     }
 
     @Override public void onInterrupt() {}
@@ -132,7 +168,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
     @Override public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         // metrics may not be updated yet, so clamp on the next loop turn
-        main.post(() -> { if (!destroyed && bubble != null) { loadPosition(); clampBubble(); positionChip(); } });
+        main.post(() -> { if (!destroyed && pill != null) { loadPosition(); updateVisibility(); } });
     }
 
     @Override public void onDestroy() {
@@ -140,46 +176,145 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
         gen++;
         main.removeCallbacksAndMessages(null);
         watch = null; watchNode = null;
-        pulse.stop();
+        if (snap != null) snap.cancel();
         if (speech != null) speech.destroy();
-        if (chipShown) { wm.removeView(chip); chipShown = false; }
-        if (bubble != null && bubble.isAttachedToWindow()) wm.removeView(bubble);
+        if (pillAdded) { wm.removeView(pill); pillAdded = false; }
         worker.shutdownNow();
         super.onDestroy();
     }
 
-    // ---- bubble view ----
+    // ---- the pill: what it shows ----
 
-    private void createBubble() {
-        int size = dp(56);
-        bubble = new ImageView(this);
-        bubble.setImageResource(R.drawable.ic_mic_glyph);
-        bubble.setBackgroundResource(R.drawable.mic_bg);
-        bubble.setPadding(dp(14), dp(14), dp(14), dp(14));
-        bubble.setElevation(dp(6));
-        bubble.setContentDescription("Claude Voice: hold to talk");
-        bubble.setVisibility(View.GONE);
-        bubble.setOnTouchListener((v, e) -> onTouch(e));
-
-        lp = new WindowManager.LayoutParams(size, size,
+    private void createPill() {
+        pill = new PillView(this, this);
+        pill.setVisibility(View.GONE);
+        lp = new WindowManager.LayoutParams(1, 1,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
-        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.gravity = Gravity.TOP | Gravity.LEFT;
+        if (Build.VERSION.SDK_INT >= 30) {   // plain screen coordinates, the same ones the keyboard's bounds use
+            lp.setFitInsetsTypes(0);
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        }
         loadPosition();
-        clampValues();
-        wm.addView(bubble, lp);
-        refreshBubble();
+        pill.showDot();
+        placePill();
+        wm.addView(pill, lp);
+        pillAdded = true;
+        updateVisibility();
     }
 
-    private boolean landscape() { int[] sc = screen(); return sc[0] > sc[1]; }
+    /** Looks at the focused box and the keyboard, then draws the pill to match. */
+    private void updateVisibility() {
+        if (pill == null || destroyed) return;
+        AccessibilityNodeInfo f = findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        boxFocused = f != null && f.isEditable();
+        findKeyboard();
+        if (state == State.IDLE && boxFocused) {
+            String pkg = f.getPackageName() == null ? "" : f.getPackageName().toString();
+            currentPkg = pkg;
+            if (snoozedPkg != null && !snoozedPkg.equals(pkg)) snoozedPkg = null;   // changed app: wake up again
+            if (undoNode != null && !f.equals(undoNode)) clearUndo();   // left the box
+            if (snoozedPkg == null && keyboardOpen && !pkg.equals(hintPkg)) {
+                hintPkg = pkg;
+                if (notice == null) show(new Notice("Hold the mic to talk", null, null, true, false, false), 3000);
+            }
+        }
+        render();
+    }
 
-    /** Puts the bubble where the user last left it in this orientation. */
+    /** Where the on-screen keyboard is, if it is open. */
+    private void findKeyboard() {
+        keyboardOpen = false;
+        List<AccessibilityWindowInfo> all;
+        try { all = getWindows(); } catch (RuntimeException e) { all = null; }
+        if (all == null || all.isEmpty()) { keyboardOpen = true; keyboardTop = screen()[1]; return; }   // can't tell: stay usable
+        Rect r = new Rect();
+        for (AccessibilityWindowInfo w : all) {
+            if (w == null || w.getType() != AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
+            w.getBoundsInScreen(r);
+            if (r.height() < dp(80)) continue;   // only a toolbar, as with a hardware keyboard
+            keyboardOpen = true;
+            // A small floating keyboard doesn't fill the bottom of the screen, so there is nothing to stay above.
+            keyboardTop = r.width() >= screen()[0] * 3 / 4 ? r.top : screen()[1];
+        }
+    }
+
+    /** Draws the current state. Every state has its own shape. */
+    private void render() {
+        if (pill == null || destroyed) return;
+        boolean show = true;
+        if (state == State.LISTENING) renderListening();
+        else if (state != State.IDLE)
+            pill.showWorking(state == State.FINISHING ? "Finishing" : "Cleaning up", editing(), state == State.PROCESSING, this::discard);
+        else {
+            boolean mic = boxFocused && snoozedPkg == null;
+            Notice n = notice;
+            // Undo belongs to its text box: it goes when the box does, and tucks away with the keyboard.
+            if (n != null && n.undo && (!mic || (undoWithKeyboard && !keyboardOpen))) n = null;
+            if (n != null) pill.showNotice(n.text, n.tick, mic, n.action, n.onAction, n.closable && mic ? this::snooze : null);
+            else if (keyboardOpen) pill.showDot();
+            else pill.showSliver();
+            show = n != null || mic;
+        }
+        pill.setVisibility(show ? View.VISIBLE : View.GONE);
+        placePill();
+    }
+
+    private boolean editing() { return !selectionAtStart.isEmpty() && useAi(); }
+
+    private void renderListening() {
+        boolean editing = editing(), held = holding && !lockedThisTouch;
+        boolean spoken = !sensitive && !heard.isEmpty() && !discardArmed;   // never shows what you say into a password or number box
+        String said;
+        if (discardArmed) said = "Let go to discard";
+        else if (spoken) said = editing ? "Change: " + heard : heard;
+        else said = !micReady ? "Starting…" : editing ? "Say how to change the selected text…" : "Listening…";
+        String hint = held ? (discardArmed ? "Slide back to keep it" : "Slide up to lock, away to discard")
+                : justLocked ? "Locked. Tap ✓ when you're done." : null;
+        String ai = !held && canUseAi() && selectionAtStart.isEmpty() ? (prefs.aiOn() ? "AI on" : "AI off") : null;
+        pill.showListening(said, spoken, hint, micReady, editing, held, discardArmed, ai, this::toggleAi, this::discard);
+    }
+
+    private void show(Notice n, long ms) {
+        if (destroyed || pill == null) return;
+        main.removeCallbacks(noticeEnd);
+        main.removeCallbacks(tickEnd);
+        notice = n;
+        if (n.tick) main.postDelayed(tickEnd, TICK_MS);
+        if (ms > 0) main.postDelayed(noticeEnd, ms);
+        render();
+    }
+
+    private void hideNotice() {
+        main.removeCallbacks(noticeEnd);
+        if (notice == null) return;
+        notice = null;
+        render();
+    }
+
+    private void msg(String s) {
+        show(new Notice(s, null, null, state == State.IDLE, false, false), 3000 + Math.min(4000, s.length() * 40L));
+    }
+
+    private void snooze() {
+        snoozedPkg = currentPkg == null ? "" : currentPkg;
+        clearUndo();
+        hideNotice();
+        updateVisibility();
+    }
+
+    // ---- the pill: where it is ----
+
+    /** Puts the pill where the user last left it in this orientation. */
     private void loadPosition() {
         int[] sc = screen();
         boolean land = sc[0] > sc[1];
-        lp.x = prefs.bubbleX(land, sc[0] - lp.width - dp(8));
-        lp.y = prefs.bubbleY(land, sc[1] / 3);
+        onRight = PillPlace.snapsRight(prefs.bubbleX(land, sc[0]), dp(PillView.DOT_DP), sc[0]);
+        dotY = prefs.bubbleY(land, sc[1] / 3);
+        pill.setSide(onRight);
     }
 
     /** Current display size in pixels: {width, height}. */
@@ -193,182 +328,169 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
         return new int[]{dm.widthPixels, dm.heightPixels};
     }
 
-    private void clampValues() {
+    /** The part of the screen the pill may use, clear of the system bars and the keyboard: {left, top, right, bottom}. */
+    private int[] usable() {
         int[] sc = screen();
-        lp.x = Math.max(0, Math.min(lp.x, sc[0] - lp.width));
-        lp.y = Math.max(0, Math.min(lp.y, sc[1] - lp.height));
-    }
-
-    /** Keeps the bubble on screen (after a drag, a restore, or a rotation / fold). */
-    private void clampBubble() {
-        if (bubble == null) return;
-        clampValues();
-        if (bubble.isAttachedToWindow()) wm.updateViewLayout(bubble, lp);
-    }
-
-    private void updateVisibility() {
-        if (bubble == null || destroyed) return;
-        if (state != State.IDLE) { bubble.setVisibility(View.VISIBLE); return; }
-        AccessibilityNodeInfo f = findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-        boolean show = f != null && f.isEditable();
-        if (show) {
-            String pkg = f.getPackageName() == null ? "" : f.getPackageName().toString();
-            currentPkg = pkg;
-            if (snoozedPkg != null) {
-                if (snoozedPkg.equals(pkg)) show = false; else snoozedPkg = null;   // changed app: wake up again
-            }
-            if (show && !pkg.equals(hintPkg)) {
-                hintPkg = pkg;
-                if (undoNode == null) showChip("Hold the mic to talk", 3000, false, null, null, true);
-            }
+        int l = 0, t = dp(24), r = 0, b = dp(48);
+        if (Build.VERSION.SDK_INT >= 30) {
+            Insets in = wm.getCurrentWindowMetrics().getWindowInsets()
+                    .getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            l = in.left; t = in.top; r = in.right; b = in.bottom;
         }
-        bubble.setVisibility(show ? View.VISIBLE : View.GONE);
-        if (!show && snoozedPkg != null) hideChip();
+        int bottom = sc[1] - b;
+        return new int[]{l, t, sc[0] - r, keyboardOpen ? Math.min(bottom, keyboardTop) : bottom};
     }
 
-    private void snooze() {
-        snoozedPkg = currentPkg == null ? "" : currentPkg;
-        clearUndo();
-        hideChip();
-        updateVisibility();
+    /** Sizes the window to the current shape and puts it in place. During a drag it only keeps its bottom edge still. */
+    private void placePill() {
+        int[] u = usable();
+        int edge = pill.shape() == PillView.SLIVER ? 0 : dp(8);
+        int[] size = pill.sizeFor(u[2] - u[0] - 2 * dp(8));
+        if (dragging) {
+            lp.y += lp.height - size[1];
+            if (onRight) lp.x += lp.width - size[0];
+        } else if (snap == null || !snap.isRunning()) {
+            int[] at = PillPlace.place(u[0], u[2], u[1], u[3], onRight, dotY, dp(PillView.DOT_DP), size[0], size[1], edge, dp(8));
+            lp.x = at[0]; lp.y = at[1];
+        }
+        lp.width = size[0]; lp.height = size[1];
+        if (pillAdded) wm.updateViewLayout(pill, lp);
     }
 
-    private boolean onTouch(MotionEvent e) {
-        int slop = ViewConfiguration.get(this).getScaledTouchSlop();
+    /** After a drag: remember the place, and slide to the nearest edge. */
+    private void snapToEdge() {
+        int[] sc = screen(), u = usable();
+        int dotSize = dp(PillView.DOT_DP);
+        onRight = PillPlace.snapsRight(lp.x, lp.width, sc[0]);
+        dotY = Math.max(u[1], Math.min(lp.y + lp.height, u[3] - dp(8)) - dotSize);
+        prefs.setBubblePosition(sc[0] > sc[1], onRight ? sc[0] : 0, dotY);
+        pill.setSide(onRight);
+        final int fromX = lp.x, fromY = lp.y;
+        dragging = false;
+        if (snap != null) snap.cancel();
+        render();   // works out where it belongs
+        final int toX = lp.x, toY = lp.y;
+        lp.x = fromX; lp.y = fromY;
+        wm.updateViewLayout(pill, lp);
+        snap = ValueAnimator.ofFloat(0f, 1f);
+        snap.setDuration(180);
+        snap.setInterpolator(new DecelerateInterpolator());
+        snap.addUpdateListener(a -> {
+            if (destroyed || !pillAdded || dragging) return;
+            float f = (float) a.getAnimatedValue();
+            lp.x = Math.round(fromX + (toX - fromX) * f);
+            lp.y = Math.round(fromY + (toY - fromY) * f);
+            wm.updateViewLayout(pill, lp);
+        });
+        snap.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator a) { main.post(() -> { if (!destroyed && !dragging) placePill(); }); }
+        });
+        snap.start();
+    }
+
+    // ---- touch ----
+
+    @Override public void onDotClick() { tap(); }
+
+    @Override public void onPillTouch(MotionEvent e, boolean dot) {
+        if (destroyed) return;
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                if (snap != null) snap.cancel();
                 downRawX = e.getRawX(); downRawY = e.getRawY();
                 downX = lp.x; downY = lp.y;
-                dragging = holding = startedThisTouch = discardArmed = false;
-                if (state == State.IDLE) { speech.prepare(); main.postDelayed(holdStart, HOLD_MS); }
-                return true;
+                onDot = dot;
+                dragging = holding = startedThisTouch = discardArmed = lockedThisTouch = false;
+                main.removeCallbacks(holdStart);
+                if (dot && state == State.IDLE) { speech.prepare(); main.postDelayed(holdStart, HOLD_MS); }
+                return;
             case MotionEvent.ACTION_MOVE:
                 float dx = e.getRawX() - downRawX, dy = e.getRawY() - downRawY;
-                if (!holding && !dragging && Math.hypot(dx, dy) > slop) {
+                if (!holding && !dragging && Math.hypot(dx, dy) > ViewConfiguration.get(this).getScaledTouchSlop()) {
                     dragging = true;
                     main.removeCallbacks(holdStart);
+                    downX = lp.x; downY = lp.y;   // the pill may have changed size since the finger went down
+                    downRawX = e.getRawX(); downRawY = e.getRawY();
+                    return;
                 }
-                if (holding && startedThisTouch && state == State.LISTENING) {
-                    boolean away = Math.hypot(dx, dy) > dp(96);
-                    if (away != discardArmed) {
-                        discardArmed = away;
-                        buzz();
-                        showListening();
-                    }
-                }
+                if (holding && startedThisTouch && !lockedThisTouch && state == State.LISTENING) slideWhileHolding(dx, dy);
                 if (dragging) {
-                    lp.x = downX + (int) dx;
-                    lp.y = downY + (int) dy;
-                    clampValues();
-                    wm.updateViewLayout(bubble, lp);
-                    positionChip();
+                    int[] sc = screen();
+                    lp.x = Math.max(0, Math.min(downX + (int) dx, sc[0] - lp.width));
+                    lp.y = Math.max(0, Math.min(downY + (int) dy, sc[1] - lp.height));
+                    wm.updateViewLayout(pill, lp);
                 }
-                return true;
+                return;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 main.removeCallbacks(holdStart);
-                if (dragging) {
-                    clampBubble();
-                    prefs.setBubblePosition(landscape(), lp.x, lp.y);
-                } else if (holding) {
-                    holding = false;
-                    if (startedThisTouch && discardArmed) discard();
-                    else if (startedThisTouch && state == State.LISTENING) {
-                        if (SystemClock.uptimeMillis() - holdStartedAt < TAP_GRACE_MS) showListening();   // a slow tap: keep listening
-                        else { buzz(); stopListening(); }   // let go = done
-                    }
-                    discardArmed = false;
-                } else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
-                    // quick tap: toggle, or skip Claude while it is working
-                    bubble.performClick();
-                    if (state == State.IDLE) startDictation();
-                    else if (state == State.LISTENING) { buzz(); stopListening(); }
-                    else if (state == State.PROCESSING) {
-                        buzz();
-                        abandon(pendSelection.isEmpty() ? "Skipped Claude, typed your words as spoken" : "Cancelled, your text was left unchanged");
-                    }
-                }
-                return true;
+                if (dragging) snapToEdge();
+                else if (holding) letGo();
+                else if (onDot && e.getActionMasked() == MotionEvent.ACTION_UP) tap();
         }
-        return false;
     }
 
-    // ---- status chip ----
-
-    private void showChip(String text, long ms, boolean listening, String actionLabel, Runnable action, boolean closable) {
-        if (destroyed || wm == null) return;
-        main.removeCallbacks(hideChipRunnable);
-        if (chip == null) {
-            chip = new BubbleStatusView(this);
-            chipLp = new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                    PixelFormat.TRANSLUCENT);
+    /** Straight up locks hands-free; away in any other direction gets ready to discard. */
+    private void slideWhileHolding(float dx, float dy) {
+        int g = PillGesture.of(dx, dy, getResources().getDisplayMetrics().density, discardArmed, downRawY);
+        if (g == PillGesture.LOCK) {
+            lockedThisTouch = justLocked = true;
+            buzz();
+            main.removeCallbacks(lockedHintEnd);
+            main.postDelayed(lockedHintEnd, 2500);
+            render();
+        } else if (discardArmed != (g == PillGesture.DISCARD)) {
+            discardArmed = !discardArmed;
+            buzz();
+            render();
         }
-        boolean busy = state != State.IDLE;
-        boolean editing = busy && !selectionAtStart.isEmpty() && useAi();
-        boolean held = holding && state == State.LISTENING;
-        chip.setEditing(editing);
-        chip.setControls(busy && !held ? this::discard : null,
-                state == State.LISTENING && !held && canUseAi() && selectionAtStart.isEmpty() ? (prefs.aiOn() ? "AI on" : "AI off") : null, this::toggleAi,
-                held ? (discardArmed ? "Slide back to keep it" : "Slide away to discard") : null);
-        chip.setText(text);
-        chip.setListening(listening);
-        chip.setAction(actionLabel, action);
-        chip.setOnClose(closable ? this::snooze : null);
-        positionChip();
-        if (!chipShown) { wm.addView(chip, chipLp); chipShown = true; }
-        if (ms > 0) main.postDelayed(hideChipRunnable, ms);
     }
 
-    /** Puts the chip beside the bubble, on whichever side has more room. */
-    private void positionChip() {
-        if (chip == null || chipLp == null || bubble == null) return;
-        int[] sc = screen();
-        int gap = dp(8), margin = dp(8);
-        boolean bubbleOnRight = lp.x + lp.width / 2 > sc[0] / 2;
-        int room;
-        if (bubbleOnRight) {
-            chipLp.gravity = Gravity.TOP | Gravity.END;
-            chipLp.x = sc[0] - lp.x + gap;
-            room = lp.x - gap - margin;
-        } else {
-            chipLp.gravity = Gravity.TOP | Gravity.START;
-            chipLp.x = lp.x + lp.width + gap;
-            room = sc[0] - chipLp.x - margin;
+    private void letGo() {
+        boolean armed = discardArmed, locked = lockedThisTouch;
+        holding = discardArmed = false;
+        if (!startedThisTouch || state != State.LISTENING) return;
+        if (armed) discard();
+        else if (locked || SystemClock.uptimeMillis() - holdStartedAt < TAP_GRACE_MS) render();   // locked, or a slow tap: keep listening
+        else { buzz(); stopListening(); }   // let go = done
+    }
+
+    /** A quick tap: start, finish, or skip Claude while it is working. */
+    private void tap() {
+        if (state == State.IDLE) startDictation();
+        else if (state == State.LISTENING) { buzz(); stopListening(); }
+        else if (state == State.PROCESSING && SystemClock.uptimeMillis() - stoppedAt > SKIP_GRACE_MS) {
+            buzz();
+            abandon(pendSelection.isEmpty() ? "Skipped Claude, typed your words as spoken" : "Cancelled, your text was left unchanged");
         }
-        chip.setMaxTextWidth(Math.min(room, dp(260)) - dp(state == State.IDLE ? 80 : 44));   // room for the dot or buttons
-        chipLp.y = Math.max(0, Math.min(lp.y, sc[1] - dp(state == State.IDLE ? 72 : 130)));
-        if (chipShown) wm.updateViewLayout(chip, chipLp);
     }
 
-    private void hideChip() {
-        main.removeCallbacks(hideChipRunnable);
-        if (chipShown) { wm.removeView(chip); chipShown = false; }
-    }
+    // ---- undo ----
 
-    private boolean undoActive;
-    private int undoToken;
-
-    private void msg(String s) {
-        showChip(s, 3000 + Math.min(4000, s.length() * 40L), false, null, null, state == State.IDLE);
-    }
-
+    /** "Typed" and Undo, until the user types or leaves the box. */
     private void showUndo() {
-        showChip("Typed", UNDO_MS, false, "Undo", this::doUndo, false);
-        undoActive = true;
-        final int tok = ++undoToken;
-        main.postDelayed(() -> { if (!destroyed && tok == undoToken) clearUndo(); }, UNDO_MS);
+        undoBaseline = null;
+        undoWithKeyboard = keyboardOpen;
+        main.removeCallbacks(undoSettled);
+        main.postDelayed(undoSettled, UNDO_SETTLE_MS);
+        show(new Notice("Typed", "Undo", this::doUndo, false, true, true), 0);
     }
 
-    private void clearUndo() { undoNode = null; undoActive = false; undoCleaned = ""; undoWith = ""; }
+    private void checkUndoText() {
+        if (undoNode == null || !undoNode.refresh() || !undoBaseline.equals(currentText(undoNode))) clearUndo();
+    }
+
+    private void clearUndo() {
+        main.removeCallbacks(undoSettled);
+        undoNode = null; undoBaseline = null; undoCleaned = ""; undoWith = "";
+        if (notice != null && notice.undo) hideNotice();
+    }
 
     private void doUndo() {
         final AccessibilityNodeInfo n = undoNode;
         final int start = undoStart;
         final String cleaned = undoCleaned, with = undoWith;
         clearUndo();
-        hideChip();
         cancelWatch();   // the user took our text back out: nothing to learn from it
         if (n == null || destroyed) return;
         if (!n.refresh() || !isInputFocus(n)) { copy(with); msg("Left the text box, so your original words were copied"); return; }
@@ -404,37 +526,28 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
         micReady = false;
         heard = "";
         historyId = 0;
-        refreshBubble();
-        showListening();
+        justLocked = false;
+        main.removeCallbacks(noticeEnd);
+        notice = null;
+        render();
         if (useAi()) worker.execute(claude::warmUp);
         return true;
     }
 
     private String heard = "";
 
-    /** What the chip says while listening. */
-    private void showListening() {
-        boolean editing = !selectionAtStart.isEmpty() && useAi();
-        String t;
-        if (discardArmed) t = "Let go to discard";
-        else if (sensitive || heard.isEmpty()) t = !micReady ? "Starting…" : editing ? "Say how to change the selected text…" : "Listening…";
-        else t = editing ? "Change: " + heard : heard;
-        showChip(t, 0, micReady && !discardArmed, null, null, false);
-    }
-
     /** The microphone is open: this buzz means "talk now". */
     @Override public void onReady() {
         if (destroyed || state != State.LISTENING) return;
         micReady = true;
         buzz();
-        refreshBubble();
-        showListening();
+        render();
     }
 
     private void stopListening() {
         state = State.FINISHING;   // before stop(), which may deliver the result straight away
-        refreshBubble();
-        showChip("Finishing…", 0, false, null, null, false);
+        stoppedAt = SystemClock.uptimeMillis();
+        render();
         speech.stop();
     }
 
@@ -450,54 +563,51 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
         historyId = 0;
         discardArmed = holding = false;
         state = State.IDLE;
-        refreshBubble();
         buzz();
         msg(editing ? "Discarded, your text was left unchanged" : "Discarded");
     }
 
     private void toggleAi() {
         prefs.setAiOn(!prefs.aiOn());
-        if (state == State.LISTENING) showListening();
+        render();
     }
 
     @Override public void onHeard(String soFar) {
         if (destroyed || state != State.LISTENING) return;
         heard = soFar == null ? "" : soFar.trim();
-        if (!micReady) { micReady = true; refreshBubble(); }   // this engine never told us it was ready
-        showListening();   // never shows what you say into a password or number box
+        micReady = true;   // in case this engine never told us it was ready
+        render();
     }
 
     @Override public void onLevel(float rms) {
-        if (destroyed || state != State.LISTENING || chip == null) return;
-        chip.setLevel(rms);
+        if (destroyed || state != State.LISTENING || pill == null) return;
+        pill.setLevel(rms);
     }
 
     @Override public void onFailed(String message) {
         if (destroyed || (state != State.LISTENING && state != State.FINISHING)) return;
         state = State.IDLE;
-        refreshBubble();
         msg(message);
     }
 
     @Override public void onDone(String raw) {
         if (destroyed || (state != State.LISTENING && state != State.FINISHING)) return;
-        if (raw.isEmpty()) { state = State.IDLE; refreshBubble(); msg("Didn't catch that. Try again."); return; }
+        if (raw.isEmpty()) { state = State.IDLE; msg("Didn't catch that. Try again."); return; }
         final String selection = selectionAtStart;
         final AccessibilityNodeInfo node = target;
         final String app = node.getPackageName() == null ? "" : node.getPackageName().toString();
         historyId = sensitive ? 0 : prefs.history().add(app, raw);   // saved first, so nothing said is lost
         final long myHistory = historyId;
         if (!useAi()) {
-            state = State.IDLE; refreshBubble(); hideChip();
+            state = State.IDLE; updateVisibility();
             if (insert(node, raw, selection.isEmpty(), null)) sayWhyRaw();
             return;
         }
 
         state = State.PROCESSING;
-        refreshBubble();
+        render();
         final int myGen = ++gen;
         pendRaw = raw; pendSelection = selection; pendNode = node;
-        showChip("Cleaning up…", 0, false, null, null, false);
         main.removeCallbacks(deadline);
         main.postDelayed(deadline, DEADLINE_MS);
         final String before = beforeCursor;
@@ -505,7 +615,6 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
             if (destroyed || myGen != gen || state != State.PROCESSING || soFar == null || soFar.trim().isEmpty()) return;
             main.removeCallbacks(deadline);   // Claude is still writing: only give up when it goes quiet
             main.postDelayed(deadline, DEADLINE_MS);
-            showChip(soFar, 0, false, null, null, false);
         });
         worker.execute(() -> {
             if (myGen != gen) return;   // discarded before it was sent
@@ -521,8 +630,8 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
                 main.removeCallbacks(deadline);
                 gen++;
                 state = State.IDLE;
-                refreshBubble();
-                hideChip();
+                updateVisibility();
+                prefs.noteClaudeResult(err);
                 if (res != null) {
                     prefs.history().setText(myHistory, res);
                     if (insert(node, res, selection.isEmpty(), selection.isEmpty() ? raw : selection)
@@ -540,8 +649,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
         claude.cancel();
         main.removeCallbacks(deadline);
         state = State.IDLE;
-        refreshBubble();
-        hideChip();
+        updateVisibility();
         if (pendSelection.isEmpty() && pendRaw != null && !pendRaw.isEmpty()) {
             if (insert(pendNode, pendRaw, true, null)) msg(note);
         } else msg(note);
@@ -582,7 +690,7 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
         if (undoText != null && !undoText.equals(text)) {
             undoNode = node; undoStart = m.textStart; undoCleaned = text; undoWith = undoText;
             showUndo();
-        }
+        } else if (undoText != null) show(new Notice("Typed", null, null, false, false, true), TICK_MS);
         return true;
     }
 
@@ -700,22 +808,11 @@ public class BubbleService extends AccessibilityService implements SpeechLoop.Ca
     private void sayWhyRaw() {
         if (sensitive) msg("Typed as spoken. Password, number and phone boxes are never sent to Claude.");
         else if (prefs.apiKey().isEmpty()) msg("Typed as spoken: no API key. Add it in the Claude Voice app.");
-        else showChip("Typed as spoken: AI is off", 6000, false, "Turn on", () -> { prefs.setAiOn(true); msg("AI cleanup is on"); }, false);
+        else show(new Notice("Typed as spoken: AI is off", "Turn on", () -> { prefs.setAiOn(true); msg("AI cleanup is on"); }, false, false, false), 6000);
     }
 
     private static String currentText(AccessibilityNodeInfo n) {
         return TextMerge.realText(n.getText(), n.getHintText(), n.isShowingHintText(), n.getContentDescription());
-    }
-
-    private void refreshBubble() {
-        if (bubble == null) return;
-        boolean hearing = state == State.LISTENING && micReady;
-        int color = hearing ? COLOR_LISTENING : state == State.IDLE ? COLOR_IDLE : COLOR_BUSY;
-        bubble.getBackground().mutate().setTint(color);
-        bubble.setAlpha(state == State.IDLE ? 0.85f : 1f);
-        pulse.set(bubble, hearing ? Pulse.LISTENING : state == State.IDLE ? Pulse.NONE : Pulse.WORKING);
-        if (state == State.IDLE) updateVisibility();
-        else bubble.setVisibility(View.VISIBLE);
     }
 
     private void buzz() {

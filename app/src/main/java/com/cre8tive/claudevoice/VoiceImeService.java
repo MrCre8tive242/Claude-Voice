@@ -318,6 +318,7 @@ public class VoiceImeService extends InputMethodService {
                 error = e.getMessage() == null ? "Couldn't reach Claude" : e.getMessage();
             }
             final String res = result, err = error;
+            prefs.noteClaudeResult(err);
             main.post(() -> {
                 if (destroyed || myGen != gen) return;   // discarded, or the service is gone
                 if (res != null) prefs.history().setText(myHistory, res);
@@ -537,6 +538,6 @@ public class VoiceImeService extends InputMethodService {
     private void setStatus(String s) {
         if (status == null) return;
         int width = status.getWidth() - status.getPaddingLeft() - status.getPaddingRight();
-        status.setText(BubbleStatusView.fit(status, s == null ? "" : s, width, 3));
+        status.setText(PillView.fit(status, s == null ? "" : s, width, 3));
     }
 }

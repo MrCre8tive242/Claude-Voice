@@ -120,16 +120,30 @@ final class Prefs implements ClaudeClient.Settings {
 
     void setAiOn(boolean on) { sp.edit().putBoolean("aiOn", on).apply(); }
 
-    void save(String key, String model, String style, String dictionary, boolean autoStart) {
-        sp.edit().putString("apiKey", key.trim()).putString("model", model)
-                .putString("style", style).putString("dictionary", dictionary)
-                .putBoolean("autoStart", autoStart).apply();
+    /** Saves the key as it is typed or pasted. A changed key gets a clean slate. */
+    void setApiKey(String key) {
+        String k = key.trim();
+        if (k.equals(apiKey())) return;
+        sp.edit().putString("apiKey", k).remove("claudeProblem").apply();
     }
+    void setModel(String model) { sp.edit().putString("model", model).apply(); }
+    void setStyle(String s) { sp.edit().putString("style", s).apply(); }
+    void setDictionary(String s) { sp.edit().putString("dictionary", s).apply(); }
+    void setAutoStart(boolean on) { sp.edit().putBoolean("autoStart", on).apply(); }
 
-    void save(String key, String model, String style, String dictionary, boolean autoStart,
-              boolean sendContext, String language) {
-        save(key, model, style, dictionary, autoStart);
-        sp.edit().putBoolean("sendContext", sendContext)
-                .putString("language", language == null ? "" : language.trim()).apply();
+    // ---- the home screen ----
+
+    /** The setup guide opens by itself once. After that the status card says what is missing. */
+    boolean setupSeen() { return sp.getBoolean("setupSeen", false); }
+    void setSetupSeen() { sp.edit().putBoolean("setupSeen", true).apply(); }
+
+    /** See {@link Readiness#accountProblem}. */
+    String claudeProblem() { return sp.getString("claudeProblem", ""); }
+
+    /** Remembers a refused key or an empty account until a request works again. {@code error} is null after a success. */
+    void noteClaudeResult(String error) {
+        String now = Readiness.accountProblem(error), was = claudeProblem();
+        if (error != null && now.isEmpty()) return;   // offline or busy says nothing about the key
+        if (!now.equals(was)) sp.edit().putString("claudeProblem", now).apply();
     }
 }
