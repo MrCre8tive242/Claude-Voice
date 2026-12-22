@@ -1,0 +1,9 @@
+<resources>
+    <color name="bg">#19181A</color>
+    <color name="card">#242224</color>
+    <color name="line">#3B3738</color>
+    <color name="ink">#F1EEEC</color>
+    <color name="mute">#B5ADAA</color>
+    <color name="link">#F0A288</color>
+    <color name="status_card">#333033</color>
+</resources>
